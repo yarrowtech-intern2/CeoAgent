@@ -1,4 +1,5 @@
 import { isGmailConnected } from "../tools/gmail.js";
+import { isDriveConnected } from "../tools/drive.js";
 import { isInstagramConnected } from "../tools/instagram.js";
 import { isLinkedinConnected } from "../tools/linkedin.js";
 import { isFacebookConnected } from "../tools/facebook.js";
@@ -39,6 +40,16 @@ const CATALOG: CatalogSeed[] = [
       "Save reusable templates and bulk-send to a list, personalized per recipient",
     ],
     examplePrompt: "Email our top 50 leads the intro template, filling in each one's name and company.",
+  },
+  {
+    key: "drive",
+    label: "Google Drive",
+    usedBy: ["Manager", "Developer"],
+    features: [
+      "List, read, create, and organize files/folders (scoped to files this app creates, not your whole Drive)",
+      "Share a file with someone by email (only when told to)",
+    ],
+    examplePrompt: "Save this report to Drive as a text file and share it with jordan@acme.com.",
   },
   {
     key: "instagram",
@@ -132,6 +143,7 @@ const CATALOG: CatalogSeed[] = [
 export function getToolsCatalog(): ToolCatalogEntry[] {
   const connected: Record<string, boolean> = {
     gmail: isGmailConnected(),
+    drive: isDriveConnected(),
     instagram: isInstagramConnected(),
     linkedin: isLinkedinConnected(),
     facebook: isFacebookConnected(),

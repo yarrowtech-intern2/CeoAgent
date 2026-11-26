@@ -6,6 +6,7 @@ import { PLAYBOOK_TOOL_DEFS } from "../tools/playbook.js";
 import { PORTFOLIO_TOOL_DEFS } from "../tools/portfolio.js";
 import { MEMORY_TOOL_DEFS } from "../tools/memory.js";
 import { GMAIL_TOOL_DEFS, isGmailConnected } from "../tools/gmail.js";
+import { DRIVE_TOOL_DEFS, isDriveConnected } from "../tools/drive.js";
 import { SES_TOOL_DEFS, isSesConnected } from "../tools/ses.js";
 import { INSTAGRAM_TOOL_DEFS, isInstagramConnected } from "../tools/instagram.js";
 import { LINKEDIN_TOOL_DEFS, isLinkedinConnected } from "../tools/linkedin.js";
@@ -63,6 +64,7 @@ export function buildToolDefRegistry(): Map<string, ToolDef> {
     { server: "portfolio", defs: PORTFOLIO_TOOL_DEFS },
     { server: "memory", defs: MEMORY_TOOL_DEFS },
     ...(isGmailConnected() ? [{ server: "gmail", defs: GMAIL_TOOL_DEFS }] : []),
+    ...(isDriveConnected() ? [{ server: "drive", defs: DRIVE_TOOL_DEFS }] : []),
     ...(isSesConnected() ? [{ server: "ses", defs: SES_TOOL_DEFS }] : []),
     ...(isInstagramConnected() ? [{ server: "instagram", defs: INSTAGRAM_TOOL_DEFS }] : []),
     ...(isLinkedinConnected() ? [{ server: "linkedin", defs: LINKEDIN_TOOL_DEFS }] : []),

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Switch design — CeoAgent</title>
+<link rel="icon" type="image/png" href="/favicon.png" />
+<link rel="stylesheet" href="/vendor/fonts/onest/onest.css" />
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f6f8; --card: #fff; --border: #e4e4e9; --border-strong: #d4d4dc;
+    --text: #17171c; --text-muted: #6b6b76;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #101013; --card: #18181c; --border: #2a2a31; --border-strong: #38383f;
+      --text: #f2f2f5; --text-muted: #a3a3ad;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: "Onest", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  .card {
+    width: min(360px, 90vw);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 28px;
+    box-shadow: 0 8px 24px rgba(20, 20, 30, 0.08);
+  }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  p.sub { font-size: 12.5px; color: var(--text-muted); margin: 0 0 20px; }
+  button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 13px 16px;
+    margin-bottom: 8px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: inherit;
+    font: inherit;
+    font-size: 13.5px;
+    cursor: pointer;
+    text-align: left;
+  }
+  button:hover:not(:disabled) { border-color: var(--border-strong); }
+  button:disabled { opacity: 0.55; cursor: default; }
+  .badge { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: linear-gradient(90deg,#6c5ce7,#ec4899); color: #fff; }
+  .msg { font-size: 13px; color: var(--text-muted); }
+  a { color: #6c5ce7; }
+</style>
+</head>
+<body>
+  <div class="card" id="card">
+    <h1>Switch design</h1>
+    <p class="sub">Choose which CeoAgent UI you want to use. Applies to your account only.</p>
+    <div id="options"><p class="msg">Loading…</p></div>
+  </div>
+  <script>
+    const LABELS = { ceopro: "CeoPro", ceonext: "CeoNext" };
+    async function main() {
+      const optionsEl = document.getElementById("options");
+      let res;
+      try {
+        res = await fetch("/api/ui-theme");
+      } catch {
+        optionsEl.innerHTML = '<p class="msg">Could not reach the server.</p>';
+        return;
+      }
+      if (res.status === 401) {
+        optionsEl.innerHTML = '<p class="msg">You need to <a href="/">sign in</a> first.</p>';
+        return;
+      }
+      const { uiTheme: current, themes } = await res.json();
+      optionsEl.innerHTML = themes.filter((t) => t !== "ceounik")
+        .map(
+          (t) => `
+        <button type="button" data-theme="${t}" ${t === current ? "disabled" : ""}>
+          <span>${LABELS[t] || t}</span>
+          ${t === current ? '<span class="badge">current</span>' : ""}
+        </button>`
+        )
+        .join("");
+      optionsEl.querySelectorAll("button[data-theme]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await fetch("/api/ui-theme", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ uiTheme: btn.getAttribute("data-theme") }),
+          });
+          location.href = "/";
+        });
+      });
+    }
+    main();
+  </script>
+</body>
+</html>

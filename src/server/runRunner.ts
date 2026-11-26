@@ -93,9 +93,14 @@ export function startRun(
  * actually receives, which may carry more than the display goal (e.g. an
  * attachment's text, appended by the HTTP layer's `buildPrompt`).
  */
-export function startCeoRun(displayGoal: string, promptText: string, provider: LlmProviderChoice = "auto") {
+export function startCeoRun(
+  displayGoal: string,
+  promptText: string,
+  provider: LlmProviderChoice = "auto",
+  projectId?: string,
+) {
   enforceRunLimits();
-  const record = createRun(displayGoal, "ceo", provider);
+  const record = createRun(displayGoal, "ceo", provider, projectId);
   startRun(record, (abortController) =>
     runCeoAgentWithFallback(promptText, (event) => appendEvent(record.id, event), undefined, provider, abortController),
   );
@@ -103,9 +108,15 @@ export function startCeoRun(displayGoal: string, promptText: string, provider: L
 }
 
 /** Same as `startCeoRun`, but runs one specialist directly, bypassing the CEO. */
-export function startSpecialistRun(agentKey: string, displayGoal: string, promptText: string, provider: LlmProviderChoice = "auto") {
+export function startSpecialistRun(
+  agentKey: string,
+  displayGoal: string,
+  promptText: string,
+  provider: LlmProviderChoice = "auto",
+  projectId?: string,
+) {
   enforceRunLimits();
-  const record = createRun(displayGoal, agentKey, provider);
+  const record = createRun(displayGoal, agentKey, provider, projectId);
   startRun(record, (abortController) =>
     runSpecialistAgentWithFallback(agentKey, promptText, (event) => appendEvent(record.id, event), undefined, provider, abortController),
   );

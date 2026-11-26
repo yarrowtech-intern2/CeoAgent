@@ -63,33 +63,56 @@ function formatSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// Icon + accent color per file type, so the list and preview header read at
+// a glance (PDFs red, images purple, spreadsheets green, code cyan, ...)
+// instead of every row showing the same generic file glyph.
+const FILE_TYPE_RULES = [
+  [[".pdf"], "file-text", "#ef4444"],
+  [[".md"], "file-text", "#3b82f6"],
+  [PREVIEWABLE_IMAGE, "image", "#8b5cf6"],
+  [[".csv", ".xlsx", ".xls"], "file-spreadsheet", "#22c55e"],
+  [[".json", ".yml", ".yaml"], "file-json-2", "#f59e0b"],
+  [[".js", ".ts", ".html", ".css"], "file-code-2", "#06b6d4"],
+  [[".zip", ".tar", ".gz", ".rar"], "file-archive", "#6b7280"],
+  [[".mp4", ".mov", ".webm"], "file-video", "#ec4899"],
+  [[".mp3", ".wav"], "file-audio", "#f97316"],
+];
+
+function fileIconFor(entry) {
+  if (entry.type === "dir") return { icon: "folder", color: "var(--accent)" };
+  const ext = extOf(entry.name);
+  const rule = FILE_TYPE_RULES.find(([exts]) => exts.includes(ext));
+  return rule ? { icon: rule[1], color: rule[2] } : { icon: "file", color: "var(--text-muted)" };
+}
+
 async function openFilePreview(entry) {
   const ext = extOf(entry.name);
   const rawUrl = `/api/files/raw?path=${encodeURIComponent(entry.path)}`;
+  const base = { name: entry.name, path: entry.path, size: entry.size, url: rawUrl };
   if (PREVIEWABLE_IMAGE.includes(ext)) {
-    state.files.preview = { kind: "image", url: rawUrl, name: entry.name };
+    state.files.preview = { ...base, kind: "image" };
     render();
     return;
   }
   if (ext === ".pdf") {
-    state.files.preview = { kind: "pdf", url: rawUrl, name: entry.name };
+    state.files.preview = { ...base, kind: "pdf" };
     render();
     return;
   }
   if (PREVIEWABLE_TEXT.includes(ext) && (entry.size ?? 0) <= 2 * 1024 * 1024) {
-    state.files.preview = { kind: "loading", name: entry.name };
+    state.files.preview = { ...base, kind: "loading" };
     render();
     try {
       const res = await fetch(rawUrl);
       const text = await res.text();
-      state.files.preview = { kind: ext === ".md" ? "markdown" : "text", text, name: entry.name };
+      state.files.preview = { ...base, kind: ext === ".md" ? "markdown" : "text", text };
     } catch {
-      state.files.preview = { kind: "none", name: entry.name, url: rawUrl };
+      state.files.preview = { ...base, kind: "none" };
     }
     render();
     return;
   }
-  state.files.preview = { kind: "none", name: entry.name, url: rawUrl };
+  state.files.preview = { ...base, kind: "none" };
   render();
 }
 
@@ -112,7 +135,7 @@ VIEW_RENDERERS.files = function renderFilesPage() {
         <div class="tasks-list-card files-list-card">
           <div class="tasks-toolbar">
             <div class="breadcrumbs" style="flex:1;overflow:hidden">
-              <button type="button" data-files-nav="" class="breadcrumb-item${!state.files.path ? " active" : ""}">Root</button>
+              <button type="button" data-files-nav="" class="breadcrumb-item${!state.files.path ? " active" : ""}">${icon("hard-drive")} Root</button>
               ${crumbs
                 .map((seg, i) => {
                   const path = crumbs.slice(0, i + 1).join("/");
@@ -127,7 +150,7 @@ VIEW_RENDERERS.files = function renderFilesPage() {
                      <input type="file" id="files-upload-input" multiple hidden />
                      <button type="button" class="btn-primary" style="font-size:11.5px;padding:4px 10px" id="files-upload-btn" ${state.files.uploading ? "disabled" : ""}>${state.files.uploading ? "Uploading…" : `${icon("upload")} Upload`}</button>
                    </div>`
-                : ""
+                : `<span class="files-root-hint">Open a folder to upload files or create a new one</span>`
             }
           </div>
 
@@ -141,17 +164,19 @@ VIEW_RENDERERS.files = function renderFilesPage() {
           <div class="tasks-items-list">
             ${
               state.files.loading
-                ? `<div class="card-empty">Loading directory…</div>`
+                ? `<div class="card-empty" style="padding:20px 16px">Loading directory…</div>`
                 : state.files.error
-                  ? `<div class="card-empty">${escapeHtml(state.files.error)}</div>`
+                  ? `<div class="card-empty" style="padding:20px 16px">${escapeHtml(state.files.error)}</div>`
                   : entries.length
                     ? entries
-                        .map(
-                          (e) => `
-                  <div class="task-list-row file-row" data-files-open="${escapeHtml(e.path)}" data-files-type="${e.type}">
+                        .map((e) => {
+                          const meta = fileIconFor(e);
+                          const selected = state.files.preview?.path === e.path;
+                          return `
+                  <div class="task-list-row file-row${selected ? " file-row-selected" : ""}" data-files-open="${escapeHtml(e.path)}" data-files-type="${e.type}">
                     <div style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:0 12px">
-                      <span class="doc-file-icon" style="color:${e.type === "dir" ? "var(--accent)" : "var(--text-muted)"}">${icon(e.type === "dir" ? "folder" : "file-text")}</span>
-                      <span class="task-row-goal-text">${escapeHtml(e.name)}</span>
+                      <span class="file-type-chip" style="--chip-color:${meta.color}">${icon(meta.icon)}</span>
+                      <span class="task-row-goal-text" title="${escapeHtml(e.name)}">${escapeHtml(e.name)}</span>
                     </div>
                     <div style="width:100px;flex-shrink:0;padding:0 10px">
                       <span class="stub-list-meta" style="font-weight:600">${e.type === "dir" ? "Directory" : "File"}</span>
@@ -167,8 +192,8 @@ VIEW_RENDERERS.files = function renderFilesPage() {
                       }
                     </div>
                   </div>
-                `,
-                        )
+                `;
+                        })
                         .join("")
                     : `
                     <div class="tasks-empty-state">
@@ -180,7 +205,7 @@ VIEW_RENDERERS.files = function renderFilesPage() {
             }
           </div>
         </div>
-        <div class="tasks-list-card files-preview-card" style="padding:16px">${renderFilePreview()}</div>
+        <div class="tasks-list-card files-preview-card">${renderFilePreview()}</div>
       </div>
     </div>
   `;
@@ -188,13 +213,55 @@ VIEW_RENDERERS.files = function renderFilesPage() {
 
 function renderFilePreview() {
   const p = state.files.preview;
-  if (!p) return `<div class="card-empty">Select a file from the list to preview it.</div>`;
-  if (p.kind === "loading") return `<div class="card-empty">Loading file preview…</div>`;
-  if (p.kind === "image") return `<div class="file-preview-head" style="font-weight:700;margin-bottom:12px">${escapeHtml(p.name)}</div><img src="${p.url}" class="file-preview-image" alt="${escapeHtml(p.name)}" style="border-radius:10px;max-width:100%" />`;
-  if (p.kind === "pdf") return `<div class="file-preview-head" style="font-weight:700;margin-bottom:12px">${escapeHtml(p.name)}</div><iframe src="${p.url}" class="file-preview-pdf" title="${escapeHtml(p.name)}" style="border-radius:10px;width:100%;height:450px;border:none"></iframe>`;
-  if (p.kind === "markdown") return `<div class="file-preview-head" style="font-weight:700;margin-bottom:12px">${escapeHtml(p.name)}</div><div class="chat-msg-text" style="padding:12px;background:rgba(255,255,255,0.4);border-radius:10px">${renderMarkdown(p.text)}</div>`;
-  if (p.kind === "text") return `<div class="file-preview-head" style="font-weight:700;margin-bottom:12px">${escapeHtml(p.name)}</div><pre class="file-preview-text" style="padding:12px;background:rgba(255,255,255,0.4);border-radius:10px;font-size:12px;overflow-x:auto">${escapeHtml(p.text)}</pre>`;
-  return `<div class="file-preview-head" style="font-weight:700;margin-bottom:12px">${escapeHtml(p.name)}</div><p class="card-empty">No inline preview for this file type.</p><a class="btn-secondary" href="${p.url}&download=1">Download</a>`;
+  if (!p) {
+    return `
+      <div class="tasks-empty-state">
+        <div class="tasks-empty-icon">${icon("file-search")}</div>
+        <div class="tasks-empty-title">No file selected</div>
+        <p class="tasks-empty-text">Choose a file from the list to preview it here.</p>
+      </div>
+    `;
+  }
+  if (p.kind === "loading") {
+    return `
+      <div class="tasks-empty-state">
+        <div class="tasks-empty-icon">${icon("loader-circle")}</div>
+        <div class="tasks-empty-title">Loading preview…</div>
+      </div>
+    `;
+  }
+
+  const meta = fileIconFor({ type: "file", name: p.name });
+  const header = `
+    <div class="file-preview-header">
+      <span class="file-type-chip file-type-chip-lg" style="--chip-color:${meta.color}">${icon(meta.icon)}</span>
+      <div class="file-preview-header-text">
+        <div class="file-preview-name">${escapeHtml(p.name)}</div>
+        <div class="file-preview-meta">${p.size != null ? formatSize(p.size) : ""}</div>
+      </div>
+      <a class="btn-secondary file-preview-download" href="${p.url}&download=1" aria-label="Download ${escapeHtml(p.name)}" title="Download">${icon("download")}</a>
+    </div>
+  `;
+
+  let body;
+  if (p.kind === "image") {
+    body = `<img src="${p.url}" class="file-preview-image" alt="${escapeHtml(p.name)}" />`;
+  } else if (p.kind === "pdf") {
+    body = `<iframe src="${p.url}" class="file-preview-pdf" title="${escapeHtml(p.name)}"></iframe>`;
+  } else if (p.kind === "markdown") {
+    body = `<div class="file-preview-markdown">${renderMarkdown(p.text)}</div>`;
+  } else if (p.kind === "text") {
+    body = `<pre class="file-preview-text">${escapeHtml(p.text)}</pre>`;
+  } else {
+    body = `
+      <div class="tasks-empty-state">
+        <div class="tasks-empty-icon">${icon("eye-off")}</div>
+        <div class="tasks-empty-title">No inline preview</div>
+        <p class="tasks-empty-text">This file type can't be previewed here — use the download button above to view it.</p>
+      </div>
+    `;
+  }
+  return `${header}<div class="file-preview-body">${body}</div>`;
 }
 
 // ---------- attach ----------

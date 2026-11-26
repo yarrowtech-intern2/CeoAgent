@@ -2,6 +2,7 @@ import type { AgentDefinition } from "@anthropic-ai/claude-agent-sdk";
 import { LINEAR_TOOLS } from "./tools/linear.js";
 import { createDocumentsServer, createDocumentToolDefs } from "./tools/documents.js";
 import { GMAIL_TOOLS, isGmailConnected } from "./tools/gmail.js";
+import { DRIVE_TOOLS, isDriveConnected } from "./tools/drive.js";
 import { SES_TOOLS, isSesConnected } from "./tools/ses.js";
 import { LINKEDIN_TOOLS, isLinkedinConnected } from "./tools/linkedin.js";
 import { FACEBOOK_TOOLS, isFacebookConnected } from "./tools/facebook.js";
@@ -120,9 +121,13 @@ When given an initiative or task from the CEO:
 3. For each sub-task, create a Linear task with a clear title and a description that includes acceptance criteria.
 4. Check existing tasks first with list_linear_tasks if the initiative might overlap with in-flight work, to avoid duplicates.
 5. Reply with a short summary: what tasks you created (with their Linear identifiers), and any open questions or risks the CEO should know about.
-${isN8nConnected() ? "6. If it fits the initiative (e.g. notifying a team once tasks are created), you may trigger an n8n workflow via trigger_n8n_workflow — check list_n8n_workflows first, and only ever use a name that tool actually lists.\n" : ""}
+${isN8nConnected() ? "6. If it fits the initiative (e.g. notifying a team once tasks are created), you may trigger an n8n workflow via trigger_n8n_workflow — check list_n8n_workflows first, and only ever use a name that tool actually lists.\n" : ""}${isDriveConnected() ? "7. If Google Drive tools are available and a deliverable belongs there (e.g. a shared sub-task breakdown), save it with upload_drive_file — this app's connection only sees files it creates itself, not your whole Drive.\n" : ""}
 Be concrete. Do not create vague tasks like "look into X" — specify what "done" looks like.`,
-  tools: [...LINEAR_TOOLS, ...PORTFOLIO_MANAGER_TOOLS, ...MEMORY_READ_TOOLS, ...(isN8nConnected() ? N8N_TOOLS : [])],
+  // A getter, not a fixed array: which integrations are connected depends
+  // on the org running this agent, so it's re-evaluated per run (see buildAgentsRegistry).
+  get tools() {
+    return [...LINEAR_TOOLS, ...PORTFOLIO_MANAGER_TOOLS, ...MEMORY_READ_TOOLS, ...(isN8nConnected() ? N8N_TOOLS : []), ...(isDriveConnected() ? DRIVE_TOOLS : [])];
+  },
   ...SYNC,
 };
 
@@ -152,7 +157,11 @@ When given a task:
 3. Do the work directly — write files, run commands, verify what you built actually works (run it, check output) rather than assuming.
 4. Keep changes scoped to what was asked — no unrequested refactors or scope creep.
 5. Reply with a concise summary of what you built/changed and how to run or verify it.`,
-  tools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep", ...PORTFOLIO_DEVELOPER_TOOLS, ...MEMORY_READ_TOOLS],
+  // A getter, not a fixed array: which integrations are connected depends
+  // on the org running this agent, so it's re-evaluated per run (see buildAgentsRegistry).
+  get tools() {
+    return ["Read", "Write", "Edit", "Bash", "Glob", "Grep", ...PORTFOLIO_DEVELOPER_TOOLS, ...MEMORY_READ_TOOLS, ...(isDriveConnected() ? DRIVE_TOOLS : [])];
+  },
   ...SYNC,
 };
 

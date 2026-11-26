@@ -88,17 +88,17 @@
       // Adaptive orbital radii scaling gracefully from mobile to large desktop
       if (w < 480) {
         // Mobile screens
-        this.rx = Math.max(136, Math.min(168, w * 0.38));
+        this.rx = Math.max(160, Math.min(200, w * 0.44));
         this.ry = Math.round(this.rx * 0.38);
         this.tilt = -12;
       } else if (w < 880) {
         // Tablet / Foldable
-        this.rx = Math.max(170, Math.min(230, w * 0.32));
+        this.rx = Math.max(200, Math.min(270, w * 0.38));
         this.ry = Math.round(this.rx * 0.39);
         this.tilt = -13;
       } else {
         // Desktop
-        this.rx = Math.max(220, Math.min(310, w * 0.28));
+        this.rx = Math.max(260, Math.min(360, w * 0.33));
         this.ry = Math.round(this.rx * 0.40);
         this.tilt = -14;
       }

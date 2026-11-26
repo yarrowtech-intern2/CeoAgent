@@ -33,6 +33,8 @@ export interface RunRecord {
    * continues on the same provider the original run used — undefined on
    * records created before this field existed, treated as "auto". */
   provider?: LlmProviderChoice;
+  /** The project this chat was organized into, if any — see projectStore.ts. */
+  projectId?: string;
 }
 
 interface RunStore {
@@ -116,7 +118,12 @@ export function flushRunStores() {
   pendingPersists.clear();
 }
 
-export function createRun(goal: string, agentKey: string, provider: LlmProviderChoice = "auto"): RunRecord {
+export function createRun(
+  goal: string,
+  agentKey: string,
+  provider: LlmProviderChoice = "auto",
+  projectId?: string,
+): RunRecord {
   const record: RunRecord = {
     id: randomUUID(),
     goal,
@@ -126,6 +133,7 @@ export function createRun(goal: string, agentKey: string, provider: LlmProviderC
     events: [],
     linearTasks: [],
     provider,
+    projectId,
   };
   const store = getStore();
   store.runs.set(record.id, record);
@@ -253,6 +261,27 @@ export function unarchiveRun(id: string): boolean {
   record.archived = false;
   persist();
   return true;
+}
+
+/** Moves a run into a project, or out of any project when `projectId` is undefined. */
+export function setRunProject(id: string, projectId: string | undefined): boolean {
+  const record = getStore().runs.get(id);
+  if (!record) return false;
+  record.projectId = projectId;
+  persist();
+  return true;
+}
+
+/** Unlinks every run pointing at a deleted project, without touching the runs otherwise. */
+export function clearRunsProject(projectId: string) {
+  let changed = false;
+  for (const record of getStore().runs.values()) {
+    if (record.projectId === projectId) {
+      record.projectId = undefined;
+      changed = true;
+    }
+  }
+  if (changed) persist();
 }
 
 export function pinRun(id: string): boolean {

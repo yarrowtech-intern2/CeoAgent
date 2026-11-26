@@ -229,3 +229,21 @@ export function updateSettings(partial: Record<string, unknown>): MaskedField[] 
   if (changed) writeSettingsFile(saved);
   return getMaskedSettings();
 }
+
+/**
+ * Removes a saved field so it stops overriding the server/env value (or
+ * becomes unset entirely, if nothing inherits). Tenant requests only ever
+ * touch that org's settings.json, never the operator's process.env.
+ */
+export function clearSetting(envVar: string): MaskedField[] {
+  const known = new Set(FIELDS.map((f) => f.envVar));
+  if (known.has(envVar)) {
+    const saved = readSettingsFile();
+    if (envVar in saved) {
+      delete saved[envVar];
+      writeSettingsFile(saved);
+    }
+    if (!getTenantContext()) delete process.env[envVar];
+  }
+  return getMaskedSettings();
+}

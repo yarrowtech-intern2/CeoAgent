@@ -20,7 +20,7 @@ const NAV_ITEMS = [
   // new tab instead of switching views.
   { key: "websites", label: "Make sites", icon: "globe", reicon: "globe", href: "/api/website-builder" },
   { key: "scheduler", label: "Calendar", icon: "calendar", reicon: "calendar" },
-  { key: "knowledge", label: "Knowledge", icon: "brain", reicon: "lamp-on" },
+  { key: "knowledge", label: "Database", icon: "brain", reicon: "lamp-on" },
   { key: "documents", label: "Documents", icon: "file-text", reicon: "document" },
   { key: "files", label: "Files", icon: "folder", reicon: "folder" },
   { key: "accounts", label: "Accounts", icon: "plug-zap", reicon: "plug" },
@@ -363,6 +363,9 @@ const state = {
   chatDraftUploading: false,
   chatMenuOpenRunId: null,
   chatSubmitting: false,
+  chatProjects: [], // ProjectRecord[] from /api/projects — folders of chats, refreshed alongside state.runs by loadAll()
+  chatActiveProjectId: null, // tags the next chat submitted from the Chat page's new-chat composer, until cleared
+  chatExpandedProjectIds: new Set(), // ids of chatProjects currently expanded in the sidebar
 
   // Tasks view state
   taskSearchQuery: "",
@@ -419,13 +422,14 @@ async function loadAll(silent) {
     render();
   }
   try {
-    const [tenant, departments, runs, documents, memory, analytics] = await Promise.all([
+    const [tenant, departments, runs, documents, memory, analytics, chatProjects] = await Promise.all([
       fetchJSON("/api/auth/me"),
       fetchJSON("/api/departments"),
       fetchJSON("/api/runs"),
       fetchJSON("/api/documents"),
       fetchJSON("/api/memory"),
       fetchJSON("/api/analytics"),
+      fetchJSON("/api/projects"),
     ]);
     state.tenant = tenant;
     state.departments = departments;
@@ -433,6 +437,7 @@ async function loadAll(silent) {
     state.documents = documents;
     state.memory = memory;
     state.analytics = analytics;
+    state.chatProjects = chatProjects;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes("Not signed in")) {
@@ -922,7 +927,6 @@ function renderUserMenu() {
   return `
     <div class="user-menu-popover" id="user-menu-popover">
       <button type="button" class="user-menu-item" data-nav="settings">${reicon("setting", 16)}<span>Settings</span></button>
-      <button type="button" class="user-menu-item" id="ui-theme-switch">${icon("palette")}<span>Switch to CeoUnik theme</span></button>
       <button type="button" class="user-menu-item danger" id="logout-btn">${icon("log-out")}<span>Log out</span></button>
     </div>
   `;
@@ -970,6 +974,11 @@ function renderTopbar() {
     <header class="topbar">
       <button type="button" class="topbar-menu-btn" id="sidebar-toggle" aria-label="Menu">${icon("menu")}</button>
       <div class="topbar-spacer"></div>
+      <button type="button" class="topbar-datetime" data-nav="scheduler" aria-label="Open Calendar" title="Open Calendar">
+        <span class="topbar-datetime-text">${new Date().toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span>
+        ${icon("calendar")}
+        <span class="topbar-datetime-text">${formatClockTime(new Date())}</span>
+      </button>
       <div class="topbar-pill">
         ${
           state.searchFocused
@@ -987,6 +996,9 @@ function renderTopbar() {
         <button type="button" class="topbar-icon-btn" id="notif-toggle" aria-label="Notifications" title="Notifications">
           ${icon("bell")}
           ${unseenNotifs.length ? `<span class="topbar-badge">${unseenNotifs.length > 9 ? "9+" : unseenNotifs.length}</span>` : ""}
+        </button>
+        <button type="button" class="topbar-icon-btn" id="ui-theme-switch" aria-label="Switch to CeoNext theme" title="Switch to CeoNext theme">
+          ${icon("palette")}
         </button>
         ${state.notifsOpen ? renderNotifs() : ""}
         <button type="button" class="topbar-avatar" data-nav="settings" aria-label="Account" title="Account">${escapeHtml(initial)}</button>
@@ -2752,7 +2764,8 @@ function renderSettingsPage() {
                       style="font-family:inherit"
                     />
                   </div>
-                  <div style="width:130px;flex-shrink:0;text-align:right">
+                  <div style="width:130px;flex-shrink:0;text-align:right;display:flex;align-items:center;justify-content:flex-end;gap:8px">
+                    ${f.isSet ? `<button type="button" class="btn-secondary" data-clear-settings-field="${escapeHtml(f.envVar)}" style="font-size:11px;padding:4px 8px">Remove</button>` : ""}
                     <span class="status-badge ${f.isSet ? "success" : "running"}" style="display:inline-flex;align-items:center;gap:5px;font-size:11px">
                       <span class="task-agent-dot" style="background:currentColor"></span>
                       ${f.isSet ? "Configured" : "Not set"}
@@ -2871,6 +2884,8 @@ function renderChatPage() {
           </div>
         </div>
 
+        ${renderChatProjectsSection()}
+
         <!-- Conversations List -->
         <div class="chat-conversations-list">
           ${
@@ -2893,6 +2908,51 @@ function renderChatPage() {
   `;
 }
 
+// A collapsible "Projects" strip above the flat conversation list — each
+// project expands in place to a filtered slice of the same list, reusing
+// renderConversationItem() so a project's chats look and behave identically
+// to any other conversation row (same 3-dot menu, same click-to-open).
+function renderChatProjectsSection() {
+  return `
+    <div class="chat-projects-section">
+      <div class="chat-projects-head">
+        <span class="chat-projects-title">Projects</span>
+        <button type="button" class="chat-project-add-btn" id="chat-project-add-btn" title="New project">${icon("plus")}</button>
+      </div>
+      <div class="chat-projects-list">
+        ${
+          state.chatProjects.length
+            ? state.chatProjects
+                .map((p) => {
+                  const expanded = state.chatExpandedProjectIds.has(p.id);
+                  const runsInProject = state.runs.filter((r) => r.projectId === p.id && !r.archived);
+                  return `
+                <div class="chat-project-group${expanded ? " expanded" : ""}">
+                  <div class="chat-project-row" data-toggle-chat-project="${p.id}">
+                    <span class="chat-project-caret">${icon("chevron-right")}</span>
+                    <span class="chat-project-name" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
+                    <span class="chat-project-count">${runsInProject.length}</span>
+                    <button type="button" class="chat-project-icon-btn${state.chatActiveProjectId === p.id ? " active" : ""}" data-new-chat-in-project="${p.id}" title="New chat in this project">${icon("plus")}</button>
+                    <button type="button" class="chat-project-icon-btn" data-edit-chat-project="${p.id}" title="Rename / edit">${icon("pencil")}</button>
+                  </div>
+                  ${
+                    expanded
+                      ? `<div class="chat-project-runs">${
+                          runsInProject.length ? runsInProject.map(renderConversationItem).join("") : `<div class="chat-empty-list">No chats in this project yet.</div>`
+                        }</div>`
+                      : ""
+                  }
+                </div>
+              `;
+                })
+                .join("")
+            : `<div class="chat-projects-empty">Group related chats together, with shared instructions every chat in the group gets.</div>`
+        }
+      </div>
+    </div>
+  `;
+}
+
 function renderConversationItem(r) {
   const isActive = state.openRunId === r.id;
   const isMenuOpen = state.chatMenuOpenRunId === r.id;
@@ -2908,6 +2968,11 @@ function renderConversationItem(r) {
         <span class="chat-conv-dept-tag" style="background:color-mix(in srgb, ${color} 14%, transparent);color:${color}">
           ${escapeHtml(deptLabel(r.agentKey))}
         </span>
+        ${
+          r.projectId && state.chatProjects.find((p) => p.id === r.projectId)
+            ? `<span class="chat-conv-project-tag">${icon("folder")} ${escapeHtml(state.chatProjects.find((p) => p.id === r.projectId).name)}</span>`
+            : ""
+        }
         ${r.pinned ? `<span class="chat-conv-pin-icon" title="Pinned">${icon("pin")}</span>` : ""}
         <span class="chat-conv-time">${formatRelativeTime(r.createdAt)}</span>
 
@@ -2924,6 +2989,9 @@ function renderConversationItem(r) {
             </button>
             <button type="button" class="chat-popover-item" data-action-copy-transcript="${r.id}">
               ${icon("copy")} <span>Copy Transcript</span>
+            </button>
+            <button type="button" class="chat-popover-item" data-action-move-project="${r.id}">
+              ${icon("folder")} <span>${r.projectId ? "Move to another project" : "Move to project"}</span>
             </button>
             <button type="button" class="chat-popover-item" data-action-archive="${r.id}">
               ${icon("archive")} <span>Archive</span>
@@ -3093,6 +3161,12 @@ function renderNewChatCanvas() {
             .join("")}
         </div>
       </div>
+
+      ${
+        state.chatActiveProjectId && state.chatProjects.find((p) => p.id === state.chatActiveProjectId)
+          ? `<span class="chat-active-project-badge">${icon("folder")} Adding to: <strong>${escapeHtml(state.chatProjects.find((p) => p.id === state.chatActiveProjectId).name)}</strong><button type="button" id="chat-clear-active-project-btn" aria-label="Stop adding to project">${icon("x")}</button></span>`
+          : ""
+      }
 
       <!-- Composer Card -->
       <form id="chat-new-form" class="chat-new-composer-card">
@@ -3425,7 +3499,7 @@ async function submitChatGoal(goal, agentKey = "ceo", provider = "auto", attachm
     const result = await fetchJSON(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ goal, provider, attachments }),
+      body: JSON.stringify({ goal, provider, attachments, projectId: state.chatActiveProjectId || undefined }),
     });
     state.chatDraftGoal = "";
     state.chatDraftAttachments = [];
@@ -3461,6 +3535,164 @@ async function uploadChatAttachments(files) {
   render();
 }
 
+// ---------- chat projects ----------
+//
+// Freeform folders of chats, independent of which department a chat runs
+// against (see src/server/projectStore.ts). A project's `instructions` are
+// prepended server-side to every chat started with its id (submitChatGoal
+// passes state.chatActiveProjectId along) — the UI only needs to carry the
+// id, not the instructions text itself.
+
+function toggleChatProjectExpand(id) {
+  if (state.chatExpandedProjectIds.has(id)) state.chatExpandedProjectIds.delete(id);
+  else state.chatExpandedProjectIds.add(id);
+  render();
+}
+
+// Clears any open thread/new-chat canvas and arms the composer to tag the
+// next submitted chat with this project — same reset `chat-new-btn` does.
+function startNewChatInProject(id) {
+  closeRunEventSource();
+  state.openRunId = null;
+  state.openRun = null;
+  state.chatDraftGoal = "";
+  state.chatDraftAttachments = [];
+  state.chatMobileNew = true;
+  state.chatActiveProjectId = id;
+  render();
+  document.getElementById("chat-new-goal-input")?.focus();
+}
+
+function clearActiveChatProject() {
+  state.chatActiveProjectId = null;
+  render();
+}
+
+function openChatProjectModal(project) {
+  let name = project ? project.name : "";
+  let instructions = project ? project.instructions || "" : "";
+  const renderer = () => `
+    <div class="modal-head"><h2>${project ? "Edit project" : "New project"}</h2><button type="button" class="modal-close" id="modal-close-btn">${icon("x")}</button></div>
+    <div class="modal-body">
+      <label class="form-full">Name<input type="text" id="chat-project-name-input" value="${escapeHtml(name)}" autofocus /></label>
+      <label class="form-full">Instructions (optional)<textarea id="chat-project-instructions-input" rows="4" placeholder="Context every chat in this project should have — e.g. brand voice, goals, constraints.">${escapeHtml(instructions)}</textarea></label>
+      ${project ? `<button type="button" class="btn-danger" id="chat-project-delete-btn" style="margin-top:10px">Delete project</button>` : ""}
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn-secondary" id="modal-cancel-btn">Cancel</button>
+      <button type="button" class="btn-primary" id="chat-project-save-btn">${project ? "Save" : "Create"}</button>
+    </div>
+  `;
+  modalAttach = () => {
+    document.getElementById("modal-close-btn")?.addEventListener("click", closeModal);
+    document.getElementById("modal-cancel-btn")?.addEventListener("click", closeModal);
+    document.getElementById("chat-project-name-input")?.addEventListener("input", (e) => (name = e.target.value));
+    document.getElementById("chat-project-instructions-input")?.addEventListener("input", (e) => (instructions = e.target.value));
+    document.getElementById("chat-project-delete-btn")?.addEventListener("click", () => deleteChatProject(project.id));
+    document.getElementById("chat-project-save-btn")?.addEventListener("click", async () => {
+      if (!name.trim()) return;
+      try {
+        if (project) {
+          await fetchJSON(`/api/projects/${project.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: name.trim(), instructions: instructions.trim() }),
+          });
+        } else {
+          const created = await fetchJSON("/api/projects", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: name.trim(), instructions: instructions.trim() }),
+          });
+          state.chatExpandedProjectIds.add(created.id);
+        }
+        closeModal();
+        await loadAll(true);
+        showToast(project ? "Project updated." : "Project created.");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+    });
+  };
+  openModal(renderer);
+}
+
+function deleteChatProject(id) {
+  closeModal();
+  openConfirmModal({
+    title: "Delete this project?",
+    message: "Its chats aren't deleted — they just move back out of the project.",
+    confirmLabel: "Delete",
+    danger: true,
+    onConfirm: async () => {
+      try {
+        await fetchJSON(`/api/projects/${id}`, { method: "DELETE" });
+        state.chatExpandedProjectIds.delete(id);
+        if (state.chatActiveProjectId === id) state.chatActiveProjectId = null;
+        await loadAll(true);
+        showToast("Project deleted.");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+    },
+  });
+}
+
+// Reuses the generic confirm/modal plumbing as a simple picker — a chat's
+// 3-dot menu opens this instead of nesting a second popover inside the
+// first.
+function openMoveToChatProjectModal(run) {
+  state.chatMenuOpenRunId = null;
+  const renderer = () => `
+    <div class="modal-head"><h2>Move to project</h2><button type="button" class="modal-close" id="modal-close-btn">${icon("x")}</button></div>
+    <div class="modal-body">
+      ${
+        state.chatProjects.length
+          ? `<div class="chat-project-picker-list">
+              ${state.chatProjects
+                .map(
+                  (p) => `
+                <button type="button" class="chat-project-picker-item${p.id === run.projectId ? " active" : ""}" data-pick-chat-project="${p.id}">
+                  <span>${escapeHtml(p.name)}</span>
+                  ${p.id === run.projectId ? icon("check") : ""}
+                </button>
+              `,
+                )
+                .join("")}
+            </div>`
+          : `<p>No projects yet — create one from the sidebar first.</p>`
+      }
+      ${run.projectId ? `<button type="button" class="chat-project-picker-item remove" id="chat-project-remove-btn">${icon("x")} <span>Remove from project</span></button>` : ""}
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn-secondary" id="modal-cancel-btn">Close</button>
+    </div>
+  `;
+  modalAttach = () => {
+    document.getElementById("modal-close-btn")?.addEventListener("click", closeModal);
+    document.getElementById("modal-cancel-btn")?.addEventListener("click", closeModal);
+    document.querySelectorAll("[data-pick-chat-project]").forEach((btn) => {
+      btn.addEventListener("click", () => moveRunToChatProject(run.id, btn.dataset.pickChatProject));
+    });
+    document.getElementById("chat-project-remove-btn")?.addEventListener("click", () => moveRunToChatProject(run.id, null));
+  };
+  openModal(renderer);
+}
+
+async function moveRunToChatProject(runId, projectId) {
+  try {
+    await fetchJSON(`/api/runs/${runId}/project`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId }),
+    });
+    closeModal();
+    await loadAll(true);
+    showToast(projectId ? "Moved into project." : "Removed from project.");
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : String(err));
+  }
+}
 
 // ---------- actions ----------
 
@@ -3735,6 +3967,17 @@ async function saveSettings() {
   render();
 }
 
+async function clearSettingsField(envVar) {
+  try {
+    state.settingsFields = await fetchJSON(`/api/settings/${encodeURIComponent(envVar)}`, { method: "DELETE" });
+    delete state.settingsEdits[envVar];
+    showToast("Removed.");
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : String(err));
+  }
+  render();
+}
+
 async function cancelOpenRun(id) {
   state.cancelBusy = true;
   render();
@@ -3997,7 +4240,7 @@ function attachHandlers() {
     render();
   });
   document.getElementById("logout-btn")?.addEventListener("click", logout);
-  document.getElementById("ui-theme-switch")?.addEventListener("click", () => switchUiTheme("ceounik"));
+  document.getElementById("ui-theme-switch")?.addEventListener("click", () => switchUiTheme("ceonext"));
 
   document.getElementById("topbar-search-toggle")?.addEventListener("click", () => {
     state.searchFocused = true;
@@ -4044,6 +4287,18 @@ function attachHandlers() {
     });
   });
   document.getElementById("settings-save-btn")?.addEventListener("click", saveSettings);
+  document.querySelectorAll("[data-clear-settings-field]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const envVar = btn.dataset.clearSettingsField;
+      openConfirmModal({
+        title: "Remove credential",
+        message: `Remove the saved value for ${envVar}? Any feature using it will fall back to the server default, or stop working if none is configured.`,
+        confirmLabel: "Remove",
+        danger: true,
+        onConfirm: () => clearSettingsField(envVar),
+      });
+    });
+  });
   document.getElementById("analytics-connect-btn")?.addEventListener("click", () => switchView("accounts"));
 
   // Chat navigation & thread actions
@@ -4165,6 +4420,33 @@ function attachHandlers() {
       e.stopPropagation();
       const r = state.runs.find((x) => x.id === btn.dataset.actionCopyTranscript);
       if (r) copyTranscript(r);
+    });
+  });
+  document.querySelectorAll("[data-action-move-project]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const r = state.runs.find((x) => x.id === btn.dataset.actionMoveProject);
+      if (r) openMoveToChatProjectModal(r);
+    });
+  });
+
+  // Chat projects (sidebar "Projects" strip above Conversations)
+  document.getElementById("chat-project-add-btn")?.addEventListener("click", () => openChatProjectModal(null));
+  document.getElementById("chat-clear-active-project-btn")?.addEventListener("click", () => clearActiveChatProject());
+  document.querySelectorAll("[data-toggle-chat-project]").forEach((el) => {
+    el.addEventListener("click", () => toggleChatProjectExpand(el.dataset.toggleChatProject));
+  });
+  document.querySelectorAll("[data-new-chat-in-project]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      startNewChatInProject(btn.dataset.newChatInProject);
+    });
+  });
+  document.querySelectorAll("[data-edit-chat-project]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const project = state.chatProjects.find((p) => p.id === btn.dataset.editChatProject);
+      if (project) openChatProjectModal(project);
     });
   });
 

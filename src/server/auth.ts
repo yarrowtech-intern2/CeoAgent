@@ -87,10 +87,12 @@ interface TenantRecord extends TenantContext {
 }
 
 // Which UI design `/` serves: "ceopro" (default, the former /preview
-// dashboard) or "ceounik" (the original dashboard, which also hosts the
-// login screen). Independent of light/dark mode, which stays client-side.
-export type UiTheme = "ceopro" | "ceounik";
-export const UI_THEMES: UiTheme[] = ["ceopro", "ceounik"];
+// dashboard), "ceounik" (the original dashboard, which also hosts the
+// login screen), or "ceonext" (new minimal/professional redesign, opt-in
+// while it's under construction). Independent of light/dark mode, which
+// stays client-side.
+export type UiTheme = "ceopro" | "ceounik" | "ceonext";
+export const UI_THEMES: UiTheme[] = ["ceopro", "ceounik", "ceonext"];
 const DEFAULT_UI_THEME: UiTheme = "ceopro";
 // No-auth (single-tenant) deployments have no tenant record to hang the
 // preference on, so it lives in its own global doc instead.

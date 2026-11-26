@@ -74,6 +74,12 @@ const state = {
   filesUploading: false,
   filesError: null,
   folderModal: null, // { targetPath, name, error, submitting } | null — see openNewFolderModal()
+  chatProjects: [], // ProjectRecord[] from /api/projects — folders of chats, independent of department; loaded alongside runs
+  chatProjectRuns: [], // every non-archived run across all departments, for grouping into chatProjects' sections (state.runs is department-scoped, see loadRunsForCurrentView)
+  expandedChatProjects: new Set(), // ids of chatProjects currently expanded in the sidebar
+  activeChatProjectId: null, // id of the chatProject a new chat submitted from the composer should be tagged into, or null
+  chatProjectModal: null, // { mode: "add"|"rename", id?, name, instructions, submitting, error } | null
+  moveToProjectMenuRunId: null, // id of the run whose "move to project" popover is currently open, or null
   auth: {
     loading: true,
     mode: "login",
@@ -85,6 +91,18 @@ const state = {
     submitting: false,
   },
 };
+
+// The LED bot's own run-watcher (see preview/led-bot.js's watchRuns(),
+// polled on its own 1s interval) reacts to real run outcomes by reading
+// this global directly — that's bot-lab.js's contract too (it fakes runs
+// via the same window.state.runs/.openRun shape). `openRun` covers a run
+// that's streaming but not yet in `runs` (only added there once finished).
+window.state = state;
+Object.defineProperty(state, "openRun", {
+  get() {
+    return state.selectedRun;
+  },
+});
 
 let eventSource = null;
 let lastRenderKey = null;
@@ -757,11 +775,20 @@ async function loadRunsForCurrentView() {
   } else {
     state.runs = [];
   }
+  // Chat Projects can hold chats from any department, so their sidebar
+  // sections can't reuse the department-scoped `state.runs` above —
+  // refreshed here too since every caller that mutates a run (pin/archive/
+  // delete/new chat/...) already calls this one function afterward.
+  state.chatProjectRuns = await fetchJSON("/api/runs?archived=false");
+}
+
+async function loadChatProjects() {
+  state.chatProjects = await fetchJSON("/api/projects");
 }
 
 async function loadAppData() {
   await Promise.all([loadDepartments(), loadAccounts()]);
-  await Promise.all([loadRunsForCurrentView(), loadAnalytics()]);
+  await Promise.all([loadRunsForCurrentView(), loadAnalytics(), loadChatProjects()]);
 }
 
 async function toggleArchivedFilter() {
@@ -834,6 +861,124 @@ async function performDeleteRun(id) {
     state.selectedRunId = null;
     state.selectedRun = null;
   }
+  render();
+}
+
+// ---------- Chat projects ----------
+//
+// Freeform folders of chats, independent of the department a chat runs
+// against — see src/server/projectStore.ts. A project's `instructions` are
+// prepended server-side to every chat started with its id, so the UI only
+// needs to carry the id along at creation time (see submitGoal's `goal-form`
+// handler) and let the user reassign existing chats afterward.
+
+function toggleChatProjectExpanded(id) {
+  if (state.expandedChatProjects.has(id)) state.expandedChatProjects.delete(id);
+  else state.expandedChatProjects.add(id);
+  render();
+}
+
+function openAddChatProjectModal() {
+  state.chatProjectModal = { mode: "add", id: null, name: "", instructions: "", submitting: false, error: null };
+  render();
+}
+
+function openRenameChatProjectModal(project) {
+  state.chatProjectModal = {
+    mode: "rename",
+    id: project.id,
+    name: project.name,
+    instructions: project.instructions ?? "",
+    submitting: false,
+    error: null,
+  };
+  render();
+}
+
+function closeChatProjectModal() {
+  state.chatProjectModal = null;
+  render();
+}
+
+async function saveChatProjectModal() {
+  const form = document.getElementById("chat-project-form");
+  const m = state.chatProjectModal;
+  if (!form || !m) return;
+  const name = form.name.value.trim();
+  if (!name) {
+    m.error = "Name is required.";
+    render();
+    return;
+  }
+  const instructions = form.instructions.value.trim();
+  m.error = null;
+  m.submitting = true;
+  render();
+  try {
+    if (m.mode === "rename") {
+      await fetchJSON(`/api/projects/${m.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, instructions }),
+      });
+    } else {
+      const project = await fetchJSON("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, instructions }),
+      });
+      state.expandedChatProjects.add(project.id);
+    }
+    await loadChatProjects();
+    state.chatProjectModal = null;
+    render();
+  } catch (err) {
+    m.submitting = false;
+    m.error = err instanceof Error ? err.message : String(err);
+    render();
+  }
+}
+
+function deleteChatProject(id) {
+  openConfirmModal({
+    title: "Delete this project?",
+    message: "Its chats aren't deleted — they just move back out of the project.",
+    confirmLabel: "Delete",
+    danger: true,
+    onConfirm: () => performDeleteChatProject(id),
+  });
+}
+
+async function performDeleteChatProject(id) {
+  await fetchJSON(`/api/projects/${id}`, { method: "DELETE" });
+  if (state.activeChatProjectId === id) state.activeChatProjectId = null;
+  state.expandedChatProjects.delete(id);
+  state.chatProjectModal = null;
+  await Promise.all([loadChatProjects(), loadRunsForCurrentView()]);
+  render();
+}
+
+function openMoveToProjectMenu(runId) {
+  state.moveToProjectMenuRunId = state.moveToProjectMenuRunId === runId ? null : runId;
+  render();
+}
+
+async function moveRunToProject(runId, projectId) {
+  state.moveToProjectMenuRunId = null;
+  await fetchJSON(`/api/runs/${runId}/project`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ projectId: projectId ?? null }),
+  });
+  await loadRunsForCurrentView();
+  render();
+}
+
+// Picking a project here just tags the next chat submitted from the
+// composer (see submitGoal) — it doesn't navigate anywhere, so starting a
+// project chat works the same from any department view.
+function setActiveChatProject(id) {
+  state.activeChatProjectId = state.activeChatProjectId === id ? null : id;
   render();
 }
 
@@ -1296,6 +1441,13 @@ function extractLinearTask(text) {
   return { identifier: match[1], title: match[2], url: match[3] };
 }
 
+// A run that finishes in well under a second (e.g. a bare "hi") would
+// otherwise flip straight from no live-stage frame at all to the frozen
+// "Completed" one — the animated flow would never actually be seen running.
+// Holding the finish for a floor of this long guarantees at least one
+// visible moment of the live (non-frozen) state before it freezes.
+const MIN_LIVE_STAGE_MS = 600;
+
 function handleStreamEvent(event) {
   if (!state.selectedRun) return;
 
@@ -1308,17 +1460,33 @@ function handleStreamEvent(event) {
 
   if (event.type !== "run_finished") {
     state.selectedRun.events.push(event);
-  } else {
-    state.selectedRun.status = event.status;
-    state.selectedRun.costUsd = event.costUsd;
-    state.selectedRun.summary = event.summary;
-    state.selectedRun.linearTasks = state.liveLinearTasks;
-    state.selectedRun.sessionId = event.sessionId ?? state.selectedRun.sessionId;
-    loadRunsForCurrentView().then(render);
-    loadDocumentsForCurrentView().then(render);
+    render();
+    return;
   }
 
-  render();
+  const run = state.selectedRun;
+  const finishRun = () => {
+    run.status = event.status;
+    run.costUsd = event.costUsd;
+    run.summary = event.summary;
+    run.linearTasks = state.liveLinearTasks;
+    run.sessionId = event.sessionId ?? run.sessionId;
+    loadRunsForCurrentView().then(render);
+    loadDocumentsForCurrentView().then(render);
+    render();
+  };
+
+  const elapsed = Date.now() - new Date(run.createdAt).getTime();
+  const remaining = MIN_LIVE_STAGE_MS - elapsed;
+  if (remaining > 0) {
+    // The reader may navigate away from this run while we wait — only
+    // finish it in place if it's still the one on screen.
+    setTimeout(() => {
+      if (state.selectedRun === run) finishRun();
+    }, remaining);
+  } else {
+    finishRun();
+  }
 }
 
 function memoryHeroStatus() {
@@ -1370,18 +1538,19 @@ async function submitGoal(goal) {
   // so a large file dump never ends up rendered as a run's heading.
   const attachments = state.attachments.length ? state.attachments : undefined;
   const provider = state.selectedModel || "auto";
+  const projectId = state.activeChatProjectId || undefined;
   let id;
   if (state.view.type === "overview") {
     ({ id } = await fetchJSON("/api/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ goal, attachments, provider }),
+      body: JSON.stringify({ goal, attachments, provider, projectId }),
     }));
   } else if (state.view.type === "department") {
     ({ id } = await fetchJSON(`/api/agents/${state.view.key}/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ goal, attachments, provider }),
+      body: JSON.stringify({ goal, attachments, provider, projectId }),
     }));
   } else {
     return;
@@ -1992,11 +2161,13 @@ function render() {
     ${renderConfirmModal()}
     ${renderGuardedDeleteModal()}
     ${renderFolderModal()}
+    ${renderChatProjectModal()}
   `;
   attachHandlers();
   if (window.lucide) window.lucide.createIcons();
   initMemoryOrb();
   initLenis();
+  syncLiveBotFace();
   syncAppAuraFlow();
 
   if (prevFocusId) {
@@ -2145,6 +2316,60 @@ function botFaceMarkup(deptKey, { size = 44, mood = "idle" } = {}) {
     `--bot-shine-dur:${shineDur}s;--bot-shine-delay:${shineDelay}s;` +
     `animation-duration:${floatDur}s;animation-delay:${floatDelay}s`;
   return `<span class="bot-face" data-mood="${escapeHtml(mood)}" style="${faceStyle}">${eye}${eye}</span>`;
+}
+
+// Wraps botFaceMarkup() in a named slot that syncLiveBotFace() can find
+// after render() and, browser support and singleton ownership permitting,
+// hand the one real animated LED-bot companion to. The plain CSS face
+// above still renders underneath as both the instant-paint placeholder and
+// the permanent fallback (no WebGL, or this slot lost the singleton to a
+// more relevant one this render — see pickPrimaryBotSlot()).
+function botFaceSlot(slotKey, deptKey, opts = {}) {
+  const size = opts.size ?? 44;
+  return `<span class="bot-face-slot" data-bot-slot="${escapeHtml(slotKey)}" style="width:${size}px;height:${size}px">${botFaceMarkup(deptKey, opts)}</span>`;
+}
+
+let ledBotModulePromise = null;
+function loadLedBot() {
+  if (!ledBotModulePromise) ledBotModulePromise = import("./preview/led-bot.js").then((m) => m.default);
+  return ledBotModulePromise;
+}
+
+// LedBot is a page-wide singleton (see its own mount()/unmount() — same
+// contract as GeometricBot.mount), not something we can give to every
+// .bot-face at once: one WebGL context budget, one creature. Run detail is
+// the more specific/active context, so it wins over a department's idle
+// hero when both would otherwise be on screen (they never actually are —
+// renderMain() shows exactly one — but the priority is the honest answer
+// to "which one gets it" if that ever changes).
+function pickPrimaryBotSlot() {
+  return document.querySelector('[data-bot-slot="run-detail"]') ?? document.querySelector('[data-bot-slot="dept-hero"]');
+}
+
+// Called once after every render(). Moves the single live bot (if WebGL is
+// supported at all) into whichever slot currently deserves it, reparenting
+// its existing canvas rather than recreating it — render() replaces #app's
+// entire innerHTML on every SSE event, so recreating the bot each time
+// would reset its physics/expression state and the WebGL context budget on
+// every single tool call. Every other .bot-face slot just keeps showing
+// its plain CSS face underneath, which is also the permanent behavior
+// everywhere that never gets a slot at all (icon rail, the run-flow pill,
+// pre-mount, no WebGL).
+async function syncLiveBotFace() {
+  const LedBot = await loadLedBot();
+  if (!LedBot.isSupported()) return;
+  const slot = pickPrimaryBotSlot();
+  if (!slot || !document.body.contains(slot)) {
+    LedBot.unmount();
+    return;
+  }
+  let host = slot.querySelector(".bot-face-live");
+  if (!host) {
+    host = document.createElement("div");
+    host.className = "bot-face-live";
+    slot.appendChild(host);
+  }
+  LedBot.mount(host, { globalSync: false });
 }
 
 function destroyMemoryOrb() {
@@ -2455,10 +2680,16 @@ function renderComposer() {
   const accent = state.view.type === "department" ? deptColor(state.view.key) : null;
   const style = accent ? ` style="--dept-accent:${accent}"` : "";
 
+  const activeProject = state.activeChatProjectId ? state.chatProjects.find((p) => p.id === state.activeChatProjectId) : null;
   return `
     <div class="composer"${style}>
       <h1>${state.view.type === "overview" ? "What to do today?" : escapeHtml(viewLabel())}</h1>
       ${state.view.type === "overview" ? "" : `<p class="sidebar-subtitle">${escapeHtml(departmentMeta(state.view.key)?.tagline ?? "Department")}</p>`}
+      ${
+        activeProject
+          ? `<span class="active-project-badge"><i data-lucide="folder"></i>${escapeHtml(activeProject.name)}<button type="button" id="clear-active-project" aria-label="Stop adding to project"><i data-lucide="x"></i></button></span>`
+          : ""
+      }
 
       <form id="goal-form">
         <div class="goal-input-shell">
@@ -2468,6 +2699,27 @@ function renderComposer() {
         <div class="attachment-row" id="goal-submit-error-row" hidden><span class="attachment-error" id="goal-submit-error"></span></div>
         ${renderGoalActions()}
       </form>
+    </div>
+  `;
+}
+
+// Popover listing every chat project plus a "Remove from project" option
+// when the run is already in one — opened from the folder icon below.
+function renderMoveToProjectMenu(run) {
+  if (state.moveToProjectMenuRunId !== run.id) return "";
+  const options = state.chatProjects
+    .map(
+      (p) =>
+        `<button type="button" class="move-to-project-option${p.id === run.projectId ? " active" : ""}" data-move-run-to-project="${run.id}" data-project-id="${p.id}">${escapeHtml(p.name)}</button>`,
+    )
+    .join("");
+  const removeOption = run.projectId
+    ? `<button type="button" class="move-to-project-option move-to-project-remove" data-move-run-to-project="${run.id}" data-project-id="">Remove from project</button>`
+    : "";
+  return `
+    <div class="move-to-project-menu" data-move-to-project-menu="${run.id}">
+      ${options || `<span class="move-to-project-empty">No projects yet.</span>`}
+      ${removeOption}
     </div>
   `;
 }
@@ -2483,10 +2735,17 @@ function renderRunActionIcons(run) {
     run.status === "running"
       ? `<button type="button" class="run-action-icon" data-cancel-run="${run.id}" data-label="Stop" aria-label="Stop"><i data-lucide="square"></i></button>`
       : "";
+  const projectIcon = `
+    <span class="move-to-project-wrap">
+      <button type="button" class="run-action-icon${run.projectId ? " run-action-active" : ""}" data-move-to-project="${run.id}" data-label="Move to project" aria-label="Move to project"><i data-lucide="folder"></i></button>
+      ${renderMoveToProjectMenu(run)}
+    </span>
+  `;
   return `
     <span class="run-item-actions">
       ${stopIcon}
       ${pinIcon}
+      ${projectIcon}
       ${archiveIcon}
       <button type="button" class="run-action-icon run-action-danger" data-delete-run="${run.id}" data-label="Delete" aria-label="Delete" ${run.status === "running" ? "disabled" : ""}><i data-lucide="trash-2"></i></button>
     </span>
@@ -2512,11 +2771,86 @@ function renderSidebarNavLinks() {
   `;
 }
 
+function renderRunItem(run) {
+  return `
+    <li class="run-item${run.id === state.selectedRunId ? " selected" : ""}${run.pinned ? " pinned" : ""}" data-run-id="${run.id}">
+      <span class="run-checkbox"></span>
+      <span class="run-item-body">
+        <span class="goal-excerpt">
+          ${run.pinned ? `<i data-lucide="pin" class="pinned-flag" title="Pinned"></i>` : ""}
+          <span class="goal-excerpt-text">${escapeHtml(run.goal)}</span>
+          <span class="status-dot ${run.status}" title="${escapeHtml(statusLabel(run.status))}"></span>
+        </span>
+        <span class="item-meta">${formatTime(run.createdAt)}</span>
+      </span>
+      ${renderRunActionIcons(run)}
+    </li>
+  `;
+}
+
+// Each project is its own collapsible section, expanded on demand (not
+// fetched on demand — state.chatProjectRuns already holds every non-archived
+// run across departments, see loadRunsForCurrentView) so expanding one is
+// instant.
+function renderChatProjectsSection() {
+  if (!state.chatProjects.length && !state.chatProjectModal) {
+    return `
+      <div class="chat-projects-card">
+        <div class="tasks-header">
+          <h2>Projects</h2>
+          <button type="button" class="archive-toggle-btn" id="add-chat-project-btn" aria-label="New project">+ New</button>
+        </div>
+        <p class="chat-projects-empty">Group related chats together, with shared instructions every chat in the group gets.</p>
+      </div>
+    `;
+  }
+  return `
+    <div class="chat-projects-card">
+      <div class="tasks-header">
+        <h2>Projects</h2>
+        <button type="button" class="archive-toggle-btn" id="add-chat-project-btn" aria-label="New project">+ New</button>
+      </div>
+      <ul class="chat-projects-list">
+        ${state.chatProjects
+          .map((p) => {
+            const expanded = state.expandedChatProjects.has(p.id);
+            const runs = state.chatProjectRuns.filter((r) => r.projectId === p.id);
+            return `
+          <li class="chat-project-item${expanded ? " expanded" : ""}">
+            <div class="chat-project-row">
+              <button type="button" class="chat-project-expand" data-toggle-chat-project="${p.id}" aria-label="${expanded ? "Collapse" : "Expand"}">
+                <i data-lucide="chevron-right"></i>
+              </button>
+              <span class="chat-project-name" data-toggle-chat-project="${p.id}" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
+              <span class="chat-project-count">${runs.length}</span>
+              <span class="run-item-actions">
+                <button type="button" class="run-action-icon${state.activeChatProjectId === p.id ? " run-action-active" : ""}" data-set-active-chat-project="${p.id}" data-label="New chat here" aria-label="New chat here"><i data-lucide="plus"></i></button>
+                <button type="button" class="run-action-icon" data-rename-chat-project="${p.id}" data-label="Rename / instructions" aria-label="Rename / instructions"><i data-lucide="pencil"></i></button>
+              </span>
+            </div>
+            ${
+              expanded
+                ? `<ul class="run-list chat-project-runs">
+                    ${runs.map(renderRunItem).join("") || `<li class="tasks-empty">No chats in this project yet.</li>`}
+                  </ul>`
+                : ""
+            }
+          </li>
+        `;
+          })
+          .join("")}
+      </ul>
+    </div>
+  `;
+}
+
 function renderSidebar(mobile, navCollapsed) {
   return `
     <aside class="sidebar${state.sidebarOpen ? " open" : ""}" id="sidebar">
       ${mobile ? "" : renderComposer()}
       ${navCollapsed ? renderSidebarNavLinks() : ""}
+
+      ${renderChatProjectsSection()}
 
       <div class="tasklist-card">
         <div class="tasks-header">
@@ -2526,24 +2860,7 @@ function renderSidebar(mobile, navCollapsed) {
           </button>
         </div>
         <ul class="run-list">
-          ${state.runs
-            .map(
-              (run) => `
-            <li class="run-item${run.id === state.selectedRunId ? " selected" : ""}${run.pinned ? " pinned" : ""}" data-run-id="${run.id}">
-              <span class="run-checkbox"></span>
-              <span class="run-item-body">
-                <span class="goal-excerpt">
-                  ${run.pinned ? `<i data-lucide="pin" class="pinned-flag" title="Pinned"></i>` : ""}
-                  <span class="goal-excerpt-text">${escapeHtml(run.goal)}</span>
-                  <span class="status-dot ${run.status}" title="${escapeHtml(statusLabel(run.status))}"></span>
-                </span>
-                <span class="item-meta">${formatTime(run.createdAt)}</span>
-              </span>
-              ${renderRunActionIcons(run)}
-            </li>
-          `,
-            )
-            .join("") ||
+          ${state.runs.map(renderRunItem).join("") ||
             `<li class="tasks-empty">${state.showArchived ? "No archived tasks." : "No runs yet."}</li>`}
         </ul>
       </div>
@@ -2584,7 +2901,7 @@ function renderDeptHero(key) {
   const meta = departmentMeta(key);
   return `
     <div class="dept-hero" id="dept-hero">
-      ${botFaceMarkup(key, { size: 128 })}
+      ${botFaceSlot("dept-hero", key, { size: 128 })}
       <p class="dept-hero-tagline">${escapeHtml(meta?.tagline ?? "")}</p>
       <p class="dept-hero-hint">Submit a goal to start, or pick a past run from the history.</p>
     </div>
@@ -2806,12 +3123,12 @@ function renderRunDetail() {
           return `
             <span class="run-progress-wrap" style="width:${ringSize}px;height:${ringSize}px" role="progressbar" aria-valuenow="${pctLabel}" aria-valuemin="0" aria-valuemax="100" aria-label="Run progress">
               ${progressRing(pct, { size: ringSize, strokeWidth: 5 })}
-              <span class="run-progress-face">${botFaceMarkup(run.agentKey, { size: botSize, mood: runMood })}</span>
+              <span class="run-progress-face">${botFaceSlot("run-detail", run.agentKey, { size: botSize, mood: runMood })}</span>
               <span class="run-progress-pct">${pctLabel}%</span>
             </span>
           `;
         })()
-      : botFaceMarkup(run.agentKey, { size: botSize, mood: runMood });
+      : botFaceSlot("run-detail", run.agentKey, { size: botSize, mood: runMood });
 
   return `
     <div class="run-detail">
@@ -2854,7 +3171,7 @@ function renderRunDetail() {
       <div class="panels">
         <section class="panel log-panel">
           <h3>Log</h3>
-          <div class="log" data-lenis-prevent>${renderLog(run.events, run.status)}</div>
+          <div class="log" data-lenis-prevent>${renderLog(run)}</div>
           ${run.status !== "running" && run.sessionId ? renderReplyForm() : ""}
         </section>
       </div>
@@ -2876,17 +3193,139 @@ function renderReplyForm() {
   `;
 }
 
+// Splits a run's event stream at its last "done" (turn-complete) marker:
+// everything up to and including it is settled history, everything after is
+// the turn currently in flight.
+function splitLiveTail(events) {
+  let lastDoneIdx = -1;
+  events.forEach((e, i) => {
+    if (e.type === "done") lastDoneIdx = i;
+  });
+  return { completed: events.slice(0, lastDoneIdx + 1), live: events.slice(lastDoneIdx + 1) };
+}
+
+// For a finished run, the stage header freezes on a summary of the *last*
+// turn rather than disappearing — this pulls just that turn's events out
+// (between the second-to-last and last "done" markers) purely for that
+// summary. Nothing is removed from the full history below it; this is a
+// condensed preview, not a replacement.
+function lastTurnEvents(events) {
+  const doneIndices = [];
+  events.forEach((e, i) => {
+    if (e.type === "done") doneIndices.push(i);
+  });
+  if (!doneIndices.length) return events; // never reached a "done" (e.g. errored first) — summarize everything there is
+  const lastDoneIdx = doneIndices[doneIndices.length - 1];
+  const secondLastDoneIdx = doneIndices.length > 1 ? doneIndices[doneIndices.length - 2] : -1;
+  return events.slice(secondLastDoneIdx + 1, lastDoneIdx);
+}
+
+// One avatar "chip" in the incoming row of the live stage — a visual stand-in
+// for an in-flight tool call or message about to be absorbed into the
+// current turn. Purely decorative (no status), since the stage box below it
+// already carries real status per item.
+function renderFlowChip(event) {
+  const color = deptColor(event.source) || "var(--accent)";
+  const label = event.type === "tool_use" ? event.name : "Message";
+  return `<span class="run-flow-chip" style="background:${color}" title="${escapeHtml(label)}">${escapeHtml(avatarInitial(event.source))}</span>`;
+}
+
+// One row in the live stage's review box — same success/pending/error
+// vocabulary as renderToolCard, condensed to a single line so up to three
+// recent steps of the in-progress turn fit without scrolling.
+function renderStageRow(event, result) {
+  const label =
+    event.type === "tool_use" ? event.name : truncateText((event.text || "").replace(/\s+/g, " ").trim(), 46) || "…";
+  const pending = event.type === "tool_use" && !result;
+  const isError = !!result?.isError;
+  const statusClass = pending ? "pending" : isError ? "error" : "success";
+  const icon = pending ? "loader-circle" : isError ? "triangle-alert" : "check-circle-2";
+  return `
+    <div class="run-flow-review-row ${statusClass}">
+      <span class="run-flow-review-dot ${statusClass}"><i data-lucide="${icon}"></i></span>
+      <span class="run-flow-review-label">${escapeHtml(label)}</span>
+    </div>
+  `;
+}
+
+// The animated "what's happening right now" header: a few incoming chips
+// converging into a short review box of the current turn's latest steps,
+// flowing down into a single status pill. Sits pinned to the top of the log
+// (see .run-flow-stage in style.css) so it reads as "live" while settled
+// turns scroll underneath it. On narrow screens the chip row collapses away
+// (see the max-width:719.98px override), leaving a plain linear
+// review-box -> pill flow instead of the converging-bubbles layout.
+//
+// Once the run finishes, this same header stays put rather than vanishing —
+// it freezes (frozen: true) on a summary of the last turn with its
+// animations stilled and the pill switched to a final Completed/Failed
+// state, so the reader keeps a glanceable recap instead of the flow just
+// disappearing into the plain history below it.
+function renderLiveStage(run, stageEvents, { frozen = false } = {}) {
+  const resultsByToolUseId = new Map();
+  for (const e of stageEvents) {
+    if (e.type === "tool_result") resultsByToolUseId.set(e.toolUseId, e);
+  }
+
+  const actionable = stageEvents.filter((e) => e.type === "tool_use" || e.type === "text");
+  const chips = actionable.slice(-5).map(renderFlowChip).join("");
+  const stageRows = actionable
+    .slice(-3)
+    .map((e) => renderStageRow(e, e.type === "tool_use" ? resultsByToolUseId.get(e.toolUseId) : null))
+    .join("");
+
+  let label, mood;
+  if (frozen) {
+    mood = run.status === "error" ? "error" : "done";
+    label = run.status === "error" ? "Failed" : "Completed";
+  } else {
+    const last = actionable[actionable.length - 1];
+    label = !last ? "Thinking…" : last.type === "tool_use" ? "Working…" : "Responding…";
+    mood = "thinking";
+  }
+
+  return `
+    <div class="run-flow-stage${frozen ? " frozen" : ""}" aria-live="polite">
+      <div class="run-flow-incoming">${chips || '<span class="run-flow-chip empty"></span>'}</div>
+      <div class="run-flow-connector" aria-hidden="true"></div>
+      <div class="run-flow-review">
+        ${
+          stageRows ||
+          `<div class="run-flow-review-row run-flow-review-empty"><span class="run-flow-review-dot pending"><i data-lucide="loader-circle"></i></span><span class="run-flow-review-label">Getting started…</span></div>`
+        }
+      </div>
+      <div class="run-flow-connector" aria-hidden="true"></div>
+      <div class="run-flow-pill ${mood}">
+        ${botFaceMarkup(run.agentKey, { size: 16, mood })}
+        <span>${escapeHtml(label)}</span>
+      </div>
+    </div>
+  `;
+}
+
 // A "tool_use" and its matching "tool_result" (joined by toolUseId) render as
 // one collapsible card rather than two disconnected log lines — the reader
-// cares about the call and its outcome together, not as a sequence.
-function renderLog(events, status) {
+// cares about the call and its outcome together, not as a sequence. While a
+// run is still going, the current turn's not-yet-settled events are instead
+// handed to renderLiveStage() and rendered as the animated flow pinned above
+// this history (see render target in renderRunDetail()); once finished, the
+// same stage stays put as a frozen summary (see renderLiveStage's `frozen`
+// option) rather than disappearing, while the full history below is always
+// everything the run ever did — nothing is hidden to make room for it.
+function renderLog(run) {
+  const { events, status } = run;
+  const running = status === "running";
+  const { completed, live } = running ? splitLiveTail(events) : { completed: events, live: [] };
+  const stageEvents = running ? live : lastTurnEvents(events);
+  const stageHtml = stageEvents.length || running ? renderLiveStage(run, stageEvents, { frozen: !running }) : "";
+
   const resultsByToolUseId = new Map();
-  for (const event of events) {
+  for (const event of completed) {
     if (event.type === "tool_result") resultsByToolUseId.set(event.toolUseId, event);
   }
 
   const parts = [];
-  for (const event of events) {
+  for (const event of completed) {
     if (event.type === "tool_result") continue; // rendered inline with its tool_use
     if (event.type === "text") parts.push(renderTextMessage(event));
     else if (event.type === "tool_use") parts.push(renderToolCard(event, resultsByToolUseId.get(event.toolUseId)));
@@ -2895,11 +3334,9 @@ function renderLog(events, status) {
 
   const body = parts.join("");
   if (!body) {
-    return status === "running"
-      ? `<div class="tasks-empty">Waiting for the agent…</div>${renderTypingIndicator(events)}`
-      : '<div class="tasks-empty">No activity.</div>';
+    return stageHtml || '<div class="tasks-empty">No activity.</div>';
   }
-  return body + (status === "running" ? renderTypingIndicator(events) : "");
+  return stageHtml + body;
 }
 
 function renderTextMessage(event) {
@@ -2961,12 +3398,6 @@ function renderTurnDivider(event) {
   const label = event.status === "error" ? "Turn failed" : "Turn complete";
   const reason = event.status === "error" && event.error ? `: ${event.error}` : "";
   return `<div class="turn-divider ${event.status}"><span>${escapeHtml(label)}${escapeHtml(reason)} · $${event.costUsd.toFixed(4)} · ${formatClock(event.ts)}</span></div>`;
-}
-
-function renderTypingIndicator(events) {
-  const lastSourced = [...events].reverse().find((e) => "source" in e);
-  const color = (lastSourced && deptColor(lastSourced.source)) || "var(--accent)";
-  return `<div class="typing-indicator" style="--dot-color:${color}"><span></span><span></span><span></span></div>`;
 }
 
 function renderJumpButton() {
@@ -3193,7 +3624,10 @@ function renderSettingsView() {
                           ${escapeHtml(f.label)}
                           ${f.isSet ? `<span class="status-badge success">Set</span>` : ""}
                         </span>
-                        <input type="text" name="${escapeHtml(f.envVar)}" placeholder="${f.isSet ? escapeHtml(f.masked) : "Not set"}" autocomplete="off" spellcheck="false" />
+                        <div class="settings-field-row">
+                          <input type="text" name="${escapeHtml(f.envVar)}" placeholder="${f.isSet ? escapeHtml(f.masked) : "Not set"}" autocomplete="off" spellcheck="false" />
+                          ${f.isSet ? `<button type="button" class="settings-clear-btn" data-clear-env="${escapeHtml(f.envVar)}" aria-label="Remove ${escapeHtml(f.label)}">Remove</button>` : ""}
+                        </div>
                       </label>
                     `,
                   )
@@ -3208,6 +3642,12 @@ function renderSettingsView() {
       </form>
     </div>
   `;
+}
+
+async function clearSetting(envVar) {
+  await fetchJSON(`/api/settings/${encodeURIComponent(envVar)}`, { method: "DELETE" });
+  await Promise.all([loadSettings(), loadAccounts()]);
+  render();
 }
 
 async function saveSettings(form) {
@@ -5789,6 +6229,29 @@ function renderPortfolioProjectModal() {
   `;
 }
 
+function renderChatProjectModal() {
+  const m = state.chatProjectModal;
+  if (!m) return "";
+  const isRename = m.mode === "rename";
+  return `
+    <div class="confirm-backdrop" id="chat-project-modal-backdrop">
+      <div class="confirm-modal portfolio-modal" role="dialog" aria-modal="true" aria-labelledby="chat-project-modal-title" data-lenis-prevent>
+        <h3 id="chat-project-modal-title">${isRename ? "Edit project" : "New project"}</h3>
+        <form id="chat-project-form">
+          <label class="field-label">Name<input type="text" name="name" value="${escapeHtml(m.name)}" placeholder="e.g. Q1 marketing launch" required /></label>
+          <label class="field-label">Instructions (optional)<textarea name="instructions" rows="4" placeholder="Context every chat in this project should have — e.g. brand voice, goals, constraints.">${escapeHtml(m.instructions)}</textarea></label>
+          ${m.error ? `<p class="attachment-error">${escapeHtml(m.error)}</p>` : ""}
+          <div class="confirm-modal-actions">
+            ${isRename ? `<button type="button" class="confirm-btn confirm-btn-danger" id="chat-project-modal-delete">Delete</button>` : ""}
+            <button type="button" class="confirm-btn confirm-btn-cancel" id="chat-project-modal-cancel">Cancel</button>
+            <button type="submit" class="confirm-btn confirm-btn-primary" ${m.submitting ? "disabled" : ""}>${m.submitting ? "Saving…" : isRename ? "Save changes" : "Create project"}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
 // ---------- Event delegation ----------
 
 function attachHandlers() {
@@ -5912,6 +6375,20 @@ function attachHandlers() {
     } finally {
       btn.disabled = false;
     }
+  });
+
+  document.querySelectorAll("[data-clear-env]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const envVar = btn.dataset.clearEnv;
+      const label = btn.getAttribute("aria-label")?.replace(/^Remove /, "") ?? envVar;
+      openConfirmModal({
+        title: "Remove credential",
+        message: `Remove the saved value for "${label}"? Any feature using it will fall back to the server default, or stop working if none is configured.`,
+        confirmLabel: "Remove",
+        danger: true,
+        onConfirm: () => clearSetting(envVar),
+      });
+    });
   });
 
   // --- Files ---
@@ -6196,6 +6673,66 @@ function attachHandlers() {
       e.preventDefault();
       savePortfolioProjectModal();
     });
+  }
+
+  if (state.chatProjectModal) {
+    document.getElementById("chat-project-modal-backdrop")?.addEventListener("click", (e) => {
+      if (e.target.id === "chat-project-modal-backdrop") closeChatProjectModal();
+    });
+    document.getElementById("chat-project-modal-cancel")?.addEventListener("click", () => closeChatProjectModal());
+    document.getElementById("chat-project-modal-delete")?.addEventListener("click", () => deleteChatProject(state.chatProjectModal.id));
+    document.getElementById("chat-project-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      saveChatProjectModal();
+    });
+  }
+
+  // --- Chat projects (sidebar) ---
+
+  document.getElementById("add-chat-project-btn")?.addEventListener("click", () => openAddChatProjectModal());
+  document.getElementById("clear-active-project")?.addEventListener("click", () => setActiveChatProject(null));
+
+  document.querySelectorAll("[data-toggle-chat-project]").forEach((el) => {
+    el.addEventListener("click", () => toggleChatProjectExpanded(el.dataset.toggleChatProject));
+  });
+  document.querySelectorAll("[data-set-active-chat-project]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setActiveChatProject(el.dataset.setActiveChatProject);
+    });
+  });
+  document.querySelectorAll("[data-rename-chat-project]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const project = state.chatProjects.find((p) => p.id === el.dataset.renameChatProject);
+      if (project) openRenameChatProjectModal(project);
+    });
+  });
+  document.querySelectorAll("[data-move-to-project]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openMoveToProjectMenu(el.dataset.moveToProject);
+    });
+  });
+  document.querySelectorAll("[data-move-run-to-project]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      moveRunToProject(el.dataset.moveRunToProject, el.dataset.projectId || undefined);
+    });
+  });
+  // Any other click while a move-to-project menu is open closes it — same
+  // dismiss-on-outside-click treatment as the model picker popover.
+  if (state.moveToProjectMenuRunId) {
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (!e.target.closest("[data-move-to-project-menu]") && !e.target.closest("[data-move-to-project]")) {
+          state.moveToProjectMenuRunId = null;
+          render();
+        }
+      },
+      { once: true },
+    );
   }
 
   // --- Portfolio notes (project-details/database tabs) ---

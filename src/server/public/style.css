@@ -1037,7 +1037,8 @@ html[data-theme="dark"] .account-popover {
  * rounded cards stacked in the sidebar column, matching the reference's
  * separate card shapes instead of one continuous panel. */
 .composer,
-.tasklist-card {
+.tasklist-card,
+.chat-projects-card {
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -1051,6 +1052,194 @@ html[data-theme="dark"] .account-popover {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.chat-projects-card {
+  flex: none;
+  max-height: 40%;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-projects-card .chat-projects-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.chat-projects-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  margin: 0;
+}
+
+.chat-projects-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-project-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 4px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .chat-project-row:hover {
+    background: var(--bg-alt);
+  }
+  .chat-project-row:hover .run-item-actions {
+    opacity: 1;
+  }
+}
+
+.chat-project-expand {
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  display: flex;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+.chat-project-item.expanded .chat-project-expand {
+  transform: rotate(90deg);
+}
+
+.chat-project-expand svg,
+.chat-project-row svg {
+  width: 14px;
+  height: 14px;
+}
+
+.chat-project-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.chat-project-count {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.chat-project-row .run-item-actions {
+  position: static;
+  opacity: 0;
+}
+
+.chat-project-runs {
+  padding-left: 18px;
+  margin-top: 2px;
+}
+
+.move-to-project-wrap {
+  position: relative;
+}
+
+.move-to-project-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  background: var(--bg-raised-solid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  padding: 4px;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.move-to-project-option {
+  background: transparent;
+  border: 0;
+  text-align: left;
+  padding: 6px 8px;
+  font-size: 12px;
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) {
+  .move-to-project-option:hover {
+    background: var(--bg-alt);
+  }
+}
+
+.move-to-project-option.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.move-to-project-option.move-to-project-remove {
+  color: var(--danger);
+  border-top: 1px solid var(--border);
+  margin-top: 2px;
+  padding-top: 8px;
+}
+
+.move-to-project-empty {
+  font-size: 11px;
+  color: var(--text-faint);
+  padding: 6px 8px;
+}
+
+.active-project-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 6px 3px 8px;
+  border-radius: 999px;
+  margin: 6px 0 0;
+}
+
+.active-project-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+.active-project-badge button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  display: flex;
+  padding: 1px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.active-project-badge button:hover {
+  opacity: 1;
+}
+
+.active-project-badge button svg {
+  width: 11px;
+  height: 11px;
 }
 
 /* .composer h1 covers the mobile case: below 720px the composer (title +
@@ -2740,6 +2929,207 @@ button:disabled {
   .tool-status.pending svg { animation: none; }
 }
 
+/* ---- live run flow (pinned "what's happening now" header on .log) ---- */
+
+.run-flow-stage {
+  position: sticky;
+  top: calc(var(--space-3) * -1);
+  margin: calc(var(--space-3) * -1) calc(var(--space-3) * -1) var(--space-1);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  background: var(--bg-alt);
+  border-bottom: 1px solid var(--border);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.run-flow-incoming {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.run-flow-chip {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fff;
+  animation: run-flow-chip-in 0.3s ease both;
+}
+
+.run-flow-chip.empty { background: var(--border); }
+
+.run-flow-connector {
+  position: relative;
+  align-self: center;
+  width: 2px;
+  height: 12px;
+  background: var(--border);
+}
+
+.run-flow-connector::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translate(-50%, -2px);
+  animation: run-flow-dot 1.4s ease-in-out infinite;
+}
+
+.run-flow-review {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.run-flow-review-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  animation: run-flow-row-in 0.25s ease both;
+}
+
+.run-flow-review-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-flow-review-dot { display: flex; flex-shrink: 0; }
+.run-flow-review-dot svg { width: 13px; height: 13px; display: block; }
+.run-flow-review-dot.pending svg { animation: tool-spin 1s linear infinite; color: var(--text-faint); }
+.run-flow-review-dot.success svg { color: var(--success); }
+.run-flow-review-dot.error svg { color: var(--warning); }
+
+.run-flow-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-alt));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.run-flow-pill .bot-face { flex-shrink: 0; }
+
+/* ---- live bot-face slots (run-detail / dept-hero) ---- */
+
+/* The plain CSS .bot-face inside renders first and stays as the permanent
+   fallback (no WebGL) or the pre-mount placeholder; .bot-face-live, once
+   syncLiveBotFace() in app.js creates it, sits on top at the same size and
+   owns the one real animated LED-bot singleton. */
+.bot-face-slot {
+  position: relative;
+  display: inline-block;
+}
+
+.bot-face-slot .bot-face {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+
+.bot-face-live {
+  position: absolute;
+  inset: 0;
+}
+
+.bot-face-live canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.run-flow-pill.done {
+  background: color-mix(in srgb, var(--success) 16%, var(--bg-alt));
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
+}
+
+.run-flow-pill.error {
+  background: color-mix(in srgb, var(--error) 16%, var(--bg-alt));
+  border-color: color-mix(in srgb, var(--error) 35%, var(--border));
+}
+
+/* Frozen = the run already finished and this header is now a static recap:
+   no converging-chip entrance, no flowing connector dot — it already
+   happened, so nothing here should still look like it's in motion. */
+.run-flow-stage.frozen .run-flow-chip,
+.run-flow-stage.frozen .run-flow-review-row {
+  animation: none;
+}
+
+.run-flow-stage.frozen .run-flow-connector::after {
+  animation: none;
+  opacity: 0;
+}
+
+@keyframes run-flow-chip-in {
+  from { opacity: 0; transform: translateX(8px) scale(0.8); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@keyframes run-flow-row-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes run-flow-dot {
+  0% { top: 0; opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+
+/* Mobile: drop the converging-chips row (and the connector feeding it) for a
+   plain linear review-box -> pill flow — cheaper to render and easier to
+   read at narrow widths than the bubble-convergence layout. */
+@media (max-width: 719.98px) {
+  .run-flow-incoming,
+  .run-flow-incoming + .run-flow-connector {
+    display: none;
+  }
+
+  /* .log's own padding drops to 10px at this breakpoint (see the mobile
+     log-panel rules elsewhere in this file) — match it here so the sticky
+     header still sits flush against the scroll container's edges. */
+  .run-flow-stage {
+    top: -10px;
+    margin: -10px -10px var(--space-1);
+    padding: 10px 10px 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-flow-chip,
+  .run-flow-review-row { animation: none; }
+  .run-flow-connector::after { animation: none; opacity: 0.6; top: 40%; }
+}
+
 .tasks-list {
   list-style: none;
   margin: 0;
@@ -2975,6 +3365,30 @@ button:disabled {
   background: var(--bg);
   padding: 8px 10px;
   font-size: 13px;
+  flex: 1;
+}
+
+.settings-field-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-clear-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--text-muted);
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-clear-btn:hover {
+  border-color: var(--danger, #e5484d);
+  color: var(--danger, #e5484d);
 }
 
 .settings-actions {
@@ -6120,6 +6534,7 @@ html[data-theme="dark"] body {
 
 .composer,
 .tasklist-card,
+.chat-projects-card,
 .bento-cell,
 .log,
 .panel,
@@ -6145,7 +6560,8 @@ html[data-theme="dark"] body {
 }
 
 .composer,
-.tasklist-card {
+.tasklist-card,
+.chat-projects-card {
   padding: 18px 18px 16px;
 }
 
@@ -6820,6 +7236,7 @@ html[data-theme="dark"] #nav-tooltip {
 
 .composer,
 .tasklist-card,
+.chat-projects-card,
 .bento-cell,
 .log,
 .panel,
@@ -7263,7 +7680,9 @@ html[data-theme="dark"] #nav-tooltip {
 /* Keep the compact sidebar cards from creating horizontal scrollbars. */
 .sidebar,
 .tasklist-card,
-.tasklist-card .run-list {
+.tasklist-card .run-list,
+.chat-projects-card,
+.chat-projects-card .run-list {
   max-width: 100%;
   overflow-x: hidden;
 }

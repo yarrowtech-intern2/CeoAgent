@@ -31,6 +31,7 @@ export const OUTBOUND_TOOLS = new Set([
   "create_facebook_group_post",
   "create_organization_post",
   "post_folder_image",
+  "share_drive_file",
   "trigger_n8n_workflow",
 ]);
 

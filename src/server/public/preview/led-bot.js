@@ -763,8 +763,13 @@ class LedDomeBot {
     const now = performance.now();
     this.container = container;
     this.opts = { globalSync: true, speech: false, ...opts };
-    // speech: false | true | { tips: string[], onTipClick() } — tips are app
-    // hints (e.g. "change my style in Settings") mixed in with the jokes.
+    // speech: false | true | { tips: string[], onTipClick(), onSay(text, holdMs), silent } —
+    // tips are app hints (e.g. "change my style in Settings") mixed in with
+    // the jokes. onSay is an optional hook fired whenever a line is about to
+    // show (e.g. so a caller can mirror it into its own UI); silent skips
+    // rendering the floating bubble DOM entirely while still driving onSay
+    // and the normal cooldown/timing bookkeeping — for callers who want the
+    // line somewhere else on the page instead of the bubble.
     this.speech = opts.speech ? { tips: [], ...(opts.speech === true ? {} : opts.speech) } : null;
     this.lastLine = {};
     this.lineCooldown = {};
@@ -1127,6 +1132,11 @@ class LedDomeBot {
     const hold = clamp(2200 + text.length * 55, 3200, 7500) + (tip ? 2000 : 0);
     this.lastSpoke = now;
     this.bubbleUntil = now + hold;
+    this.speech.onSay?.(text, hold);
+    if (this.speech.silent) {
+      this.hideTimer = setTimeout(() => this.hideBubble(), hold);
+      return;
+    }
     const clickable = tip && !!this.speech.onTipClick;
     b.classList.toggle("is-tip", clickable);
     b.title = clickable ? "Open Settings" : "";

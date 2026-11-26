@@ -66,7 +66,7 @@ function renderMemoryList() {
       <div class="tasks-header">
         <div class="tasks-header-title-col">
           <div class="tasks-eyebrow">💡 Agent Memory</div>
-          <h1 class="tasks-title">Knowledge <span class="tasks-count-pill">${allEntries.length}</span></h1>
+          <h1 class="tasks-title">Database <span class="tasks-count-pill">${allEntries.length}</span></h1>
           <p class="tasks-subtitle">Permanent, cross-agent memory — shared recall across your entire workforce.</p>
         </div>
       </div>
@@ -142,7 +142,7 @@ function renderMemoryDetail(entry) {
   return `
     <div class="tasks-page knowledge-page">
       <div style="margin-bottom:8px">
-        <button type="button" class="card-link chat-back" id="memory-back-btn">${icon("chevron-left")} Back to Knowledge</button>
+        <button type="button" class="card-link chat-back" id="memory-back-btn">${icon("chevron-left")} Back to Database</button>
       </div>
       <div class="tasks-list-card" style="padding:24px">
         <input type="text" class="note-title-input" id="memory-title-input" value="${escapeHtml(entry.title)}" style="font-size:20px;font-weight:700;margin-bottom:12px" />

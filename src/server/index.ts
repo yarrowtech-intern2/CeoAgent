@@ -9,7 +9,8 @@ import { config as loadDotenv } from "dotenv";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadSettingsIntoEnv, getMaskedSettings, updateSettings, getEnvValue } from "./settings.js";
+import { loadSettingsIntoEnv, getMaskedSettings, updateSettings, clearSetting, getEnvValue } from "./settings.js";
+import { getBotConfig, saveBotConfig } from "./botConfig.js";
 import {
   clearSessionCookie,
   completeErpSignIn,
@@ -104,6 +105,12 @@ import {
   disconnectGmail,
 } from "../tools/gmail.js";
 import {
+  getDriveAuthUrl,
+  handleDriveCallback,
+  isDriveConnected,
+  disconnectDrive,
+} from "../tools/drive.js";
+import {
   getInstagramAuthUrl,
   handleInstagramCallback,
   isInstagramConnected,
@@ -153,7 +160,10 @@ import {
   cancelRun,
   subscribe,
   flushRunStores,
+  setRunProject,
+  clearRunsProject,
 } from "./store.js";
+import { createProject, listProjects, getProject, updateProject, deleteProject } from "./projectStore.js";
 
 // Packaged installs ship with no .env file — this fills process.env from the
 // Settings screen's persisted values (data/settings.json) instead. A dev
@@ -236,14 +246,16 @@ app.use(
 // aren't showing up" confusion once. Disable caching for just that
 // subtree; every other static asset keeps express.static's normal
 // (conditional-GET-friendly) behavior.
-app.use("/preview", (req, res, next) => {
+app.use(["/preview", "/ceonext"], (req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
 });
 // `/` serves whichever UI design the signed-in user picked — ceopro (the
-// /preview dashboard, default) or ceounik (public/index.html). The URL never
-// changes between them. Signed-out visitors always get ceounik's page since
-// it's the one with the login screen; ceopro has none of its own.
+// /preview dashboard, default), ceounik (public/index.html), or ceonext (the
+// new redesign, under construction at /ceonext). The URL never changes
+// between them. Signed-out visitors always get ceounik's page since it's the
+// one with the login screen; ceopro and ceonext have no login screen of
+// their own.
 app.get(["/", "/index.html"], async (req, res, next) => {
   res.setHeader("Cache-Control", "no-store"); // response varies per user
   let tenant;
@@ -255,8 +267,13 @@ app.get(["/", "/index.html"], async (req, res, next) => {
       return;
     }
   }
-  if (getUiTheme(tenant) === "ceopro") {
+  const theme = getUiTheme(tenant);
+  if (theme === "ceopro") {
     res.sendFile(join(__dirname, "public", "preview", "index.html"));
+    return;
+  }
+  if (theme === "ceonext") {
+    res.sendFile(join(__dirname, "public", "ceonext", "index.html"));
     return;
   }
   next();
@@ -465,12 +482,28 @@ function parseProviderChoice(body: unknown): LlmProviderChoice {
   return typeof value === "string" && isValidProviderChoice(value) ? value : "auto";
 }
 
-function startCeoRun(goal: string, attachments: AttachmentInput[], provider: LlmProviderChoice) {
-  return runRunnerStartCeoRun(goal, buildPrompt(goal, attachments), provider);
+// A project's instructions are prepended to the prompt the agent actually
+// receives (not the displayed goal) so every chat started inside it carries
+// that shared context, same treatment as an attachment.
+function withProjectInstructions(prompt: string, projectId: string | undefined): string {
+  const instructions = projectId ? getProject(projectId)?.instructions.trim() : undefined;
+  return instructions ? `${instructions}\n\n---\n\n${prompt}` : prompt;
 }
 
-function startSpecialistRun(key: string, goal: string, attachments: AttachmentInput[], provider: LlmProviderChoice) {
-  return runRunnerStartSpecialistRun(key, goal, buildPrompt(goal, attachments), provider);
+/** Body carries a projectId only if it names an existing project; anything else is ignored rather than rejected. */
+function parseProjectId(body: unknown): string | undefined {
+  const value = (body as { projectId?: unknown })?.projectId;
+  return typeof value === "string" && value && getProject(value) ? value : undefined;
+}
+
+function startCeoRun(goal: string, attachments: AttachmentInput[], provider: LlmProviderChoice, projectId?: string) {
+  const prompt = withProjectInstructions(buildPrompt(goal, attachments), projectId);
+  return runRunnerStartCeoRun(goal, prompt, provider, projectId);
+}
+
+function startSpecialistRun(key: string, goal: string, attachments: AttachmentInput[], provider: LlmProviderChoice, projectId?: string) {
+  const prompt = withProjectInstructions(buildPrompt(goal, attachments), projectId);
+  return runRunnerStartSpecialistRun(key, goal, prompt, provider, projectId);
 }
 
 app.post("/api/runs", (req, res) => {
@@ -479,7 +512,7 @@ app.post("/api/runs", (req, res) => {
     res.status(400).json({ error: "goal is required" });
     return;
   }
-  const record = startCeoRun(goal, readAttachments(req.body), parseProviderChoice(req.body));
+  const record = startCeoRun(goal, readAttachments(req.body), parseProviderChoice(req.body), parseProjectId(req.body));
   res.status(201).json({ id: record.id });
 });
 
@@ -496,7 +529,7 @@ app.post("/api/agents/:key/runs", (req, res) => {
     res.status(400).json({ error: "goal is required" });
     return;
   }
-  const record = startSpecialistRun(key, goal, readAttachments(req.body), parseProviderChoice(req.body));
+  const record = startSpecialistRun(key, goal, readAttachments(req.body), parseProviderChoice(req.body), parseProjectId(req.body));
   res.status(201).json({ id: record.id });
 });
 
@@ -1111,8 +1144,72 @@ app.get("/api/runs", (req, res) => {
       linearTasks: r.linearTasks,
       archived: Boolean(r.archived),
       pinned: Boolean(r.pinned),
+      projectId: r.projectId,
     }));
   res.json(runs);
+});
+
+// --- Projects: freeform folders of chats, with optional shared instructions
+// prepended to every chat started inside them (see withProjectInstructions). ---
+
+app.get("/api/projects", (_req, res) => {
+  res.json(listProjects());
+});
+
+app.post("/api/projects", (req, res) => {
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  if (!name) {
+    res.status(400).json({ error: "name is required" });
+    return;
+  }
+  const instructions = typeof req.body?.instructions === "string" ? req.body.instructions.trim() : "";
+  const record = createProject(name, instructions);
+  res.status(201).json(record);
+});
+
+app.patch("/api/projects/:id", (req, res) => {
+  if (!getProject(req.params.id)) {
+    res.status(404).json({ error: "not found" });
+    return;
+  }
+  const patch: { name?: string; instructions?: string } = {};
+  if (typeof req.body?.name === "string") {
+    const name = req.body.name.trim();
+    if (!name) {
+      res.status(400).json({ error: "name can't be empty" });
+      return;
+    }
+    patch.name = name;
+  }
+  if (typeof req.body?.instructions === "string") patch.instructions = req.body.instructions.trim();
+  const record = updateProject(req.params.id, patch);
+  res.json(record);
+});
+
+app.delete("/api/projects/:id", (req, res) => {
+  if (!getProject(req.params.id)) {
+    res.status(404).json({ error: "not found" });
+    return;
+  }
+  clearRunsProject(req.params.id);
+  deleteProject(req.params.id);
+  res.json({ ok: true });
+});
+
+// Moves a chat into a project, or out of any project when projectId is omitted/null.
+app.post("/api/runs/:id/project", (req, res) => {
+  const record = getRun(req.params.id);
+  if (!record) {
+    res.status(404).json({ error: "not found" });
+    return;
+  }
+  const projectId = typeof req.body?.projectId === "string" ? req.body.projectId : undefined;
+  if (projectId && !getProject(projectId)) {
+    res.status(404).json({ error: "unknown project" });
+    return;
+  }
+  setRunProject(record.id, projectId);
+  res.json({ ok: true });
 });
 
 app.get("/api/runs/:id", (req, res) => {
@@ -1414,6 +1511,21 @@ app.post("/api/settings", (req, res) => {
   res.json(updateSettings(req.body ?? {}));
 });
 
+app.delete("/api/settings/:envVar", (req, res) => {
+  res.json(clearSetting(req.params.envVar));
+});
+
+// --- Bot Studio: persisted LED Dome bot tuning (see DEFAULT_CONFIG/
+// CONFIG_SCHEMA in public/preview/led-bot.js), edited from Settings. ---
+
+app.get("/api/bot-config", (_req, res) => {
+  res.json(getBotConfig());
+});
+
+app.post("/api/bot-config", (req, res) => {
+  res.json(saveBotConfig(req.body ?? {}));
+});
+
 // --- Remote MCP connections: external systems (the ERPs) whose read-only
 // data tools agents can call. One entry per system, per organization; the
 // key is write-only here, like Settings — responses carry a mask, never it.
@@ -1487,6 +1599,7 @@ function oauthConnectUrl(path: string): string {
 app.get("/api/accounts", (_req, res) => {
   res.json([
     { key: "gmail", label: "Gmail", connected: isGmailConnected(), connectUrl: oauthConnectUrl("/auth/gmail") },
+    { key: "drive", label: "Google Drive", connected: isDriveConnected(), connectUrl: oauthConnectUrl("/auth/drive") },
     { key: "instagram", label: "Instagram", connected: isInstagramConnected(), connectUrl: oauthConnectUrl("/auth/instagram") },
     { key: "linkedin", label: "LinkedIn", connected: isLinkedinConnected(), connectUrl: oauthConnectUrl("/auth/linkedin") },
     { key: "facebook", label: "Facebook", connected: isFacebookConnected(), connectUrl: oauthConnectUrl("/auth/facebook") },
@@ -1732,6 +1845,31 @@ app.get("/auth/gmail/callback", async (req, res) => {
 
 app.post("/api/accounts/gmail/disconnect", (_req, res) => {
   disconnectGmail();
+  res.status(204).end();
+});
+
+app.get("/auth/drive", async (req, res) => {
+  try {
+    const url = await runInAuthFlowTenant(req, () => getDriveAuthUrl(stateParam(req)));
+    res.redirect(url);
+  } catch (err) {
+    res.status(500).type("text/plain").send(err instanceof Error ? err.message : String(err));
+  }
+});
+
+app.get("/auth/drive/callback", async (req, res) => {
+  const code = typeof req.query.code === "string" ? req.query.code : "";
+  try {
+    if (!code) throw new Error("Missing authorization code");
+    await runInAuthFlowTenant(req, () => handleDriveCallback(code));
+    res.send(oauthSuccessPage("Google Drive"));
+  } catch (err) {
+    res.status(500).type("text/plain").send(`Google Drive connection failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+});
+
+app.post("/api/accounts/drive/disconnect", (_req, res) => {
+  disconnectDrive();
   res.status(204).end();
 });
 

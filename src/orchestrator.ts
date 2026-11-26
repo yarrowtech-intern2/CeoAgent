@@ -1,6 +1,7 @@
 import { query, type HookCallback, type HookCallbackMatcher, type HookEvent } from "@anthropic-ai/claude-agent-sdk";
 import { linearServer, LINEAR_TOOLS } from "./tools/linear.js";
 import { gmailServer, GMAIL_TOOLS, isGmailConnected } from "./tools/gmail.js";
+import { driveServer, DRIVE_TOOLS, isDriveConnected } from "./tools/drive.js";
 import { sesServer, SES_TOOLS, isSesConnected } from "./tools/ses.js";
 import { instagramServer, INSTAGRAM_TOOLS, isInstagramConnected } from "./tools/instagram.js";
 import { linkedinServer, LINKEDIN_TOOLS, isLinkedinConnected } from "./tools/linkedin.js";
@@ -97,6 +98,7 @@ function buildMcpServers() {
     portfolio: portfolioServer,
     memory: memoryServer,
     ...(isGmailConnected() ? { gmail: gmailServer } : {}),
+    ...(isDriveConnected() ? { drive: driveServer } : {}),
     ...(isSesConnected() ? { ses: sesServer } : {}),
     ...(isInstagramConnected() ? { instagram: instagramServer } : {}),
     ...(isLinkedinConnected() ? { linkedin: linkedinServer } : {}),
@@ -119,6 +121,7 @@ function buildMcpServers() {
 function allToolNames(): string[] {
   const names = new Set<string>(["Agent", ...LINEAR_TOOLS, ...allSpecialistToolNames()]);
   if (isGmailConnected()) for (const t of GMAIL_TOOLS) names.add(t);
+  if (isDriveConnected()) for (const t of DRIVE_TOOLS) names.add(t);
   if (isSesConnected()) for (const t of SES_TOOLS) names.add(t);
   if (isInstagramConnected()) for (const t of INSTAGRAM_TOOLS) names.add(t);
   if (isLinkedinConnected()) for (const t of LINKEDIN_TOOLS) names.add(t);
