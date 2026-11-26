@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, MessageCircle, Users, ListChecks, Handshake, BookOpen, ChartColumn } from "lucide-react";
 import type { ViewKey } from "../nav";
 import LedBotOrb from "./LedBotOrb";
@@ -28,6 +28,14 @@ const RING_COUNT = 15;
 const RING_STAGGER_S = 0.4;
 const RING_DELAYS = Array.from({ length: RING_COUNT }, (_, i) => i * RING_STAGGER_S);
 
+/** orbit-3d.js (ceopro's, reused as-is — see the module comment above) gives
+ * its orbit ellipse a hard-floor radius of 160px regardless of container
+ * width, so on a narrow phone the ellipse is nearly as wide as the screen
+ * itself. With all 6 cards (each up to ~155px wide) sharing that same
+ * crowded ellipse, they collide — fixable from this side only by giving the
+ * physics engine fewer cards to space out, not by editing its math. */
+const NARROW_QUERY = "(max-width: 480px)";
+
 export default function OrbitCards({
   onNavigate,
   onSpeak,
@@ -38,7 +46,18 @@ export default function OrbitCards({
   rippleActive?: boolean;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const [isNarrow, setIsNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches);
 
+  useEffect(() => {
+    const mql = window.matchMedia(NARROW_QUERY);
+    const onChange = () => setIsNarrow(mql.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
+  // Re-mounts (destroy + mount) whenever the breakpoint flips — the engine
+  // only reads which .orbit-card elements exist once, at mount time, so a
+  // card-count change needs a fresh mount to be seen, not just a re-render.
   useEffect(() => {
     let cancelled = false;
     let mod: Orbit3DModule | null = null;
@@ -52,7 +71,9 @@ export default function OrbitCards({
       cancelled = true;
       mod?.destroy();
     };
-  }, []);
+  }, [isNarrow]);
+
+  const actions = isNarrow ? ORBIT_ACTIONS.slice(0, 3) : ORBIT_ACTIONS;
 
   return (
     <div className="orbit" ref={ref}>
@@ -67,7 +88,7 @@ export default function OrbitCards({
         <LedBotOrb onSpeak={onSpeak} />
       </div>
       <div className="orbit-carousel">
-        {ORBIT_ACTIONS.map((a) => (
+        {actions.map((a) => (
           <button type="button" key={a.key} className="orbit-card" onClick={() => onNavigate(a.key)}>
             <span className="orbit-card-icon" style={{ background: a.bg, color: a.fg }}>
               <a.icon size={13} strokeWidth={2.2} />
